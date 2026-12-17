@@ -1,0 +1,44 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Virtual envs ---
+.venv/
+venv/
+env/
+
+# --- Secrets ---
+.env
+backend/.env
+frontend/.env.local
+
+# --- Owner's local run sheet ---
+RUN_LOCAL.md
+
+# --- DevMind runtime data (cloned repos, vector store, indexes, db) ---
+backend/data/
+
+# --- Node / frontend (added later) ---
+node_modules/
+.next/
+out/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# --- Logs and generated files ---
+backend/logs/
+backend/log.txt
+.archify/
+frontend/tsconfig.tsbuildinfo

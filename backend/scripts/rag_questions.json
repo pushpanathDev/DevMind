@@ -1,0 +1,159 @@
+{
+  "langgraph_commit": "7e673f6",
+  "questions": [
+    {
+      "id": "r01",
+      "question": "What are the default values of RetryPolicy?",
+      "expected_file": "libs/langgraph/langgraph/types.py",
+      "symbol": "RetryPolicy",
+      "lines": "497-516"
+    },
+    {
+      "id": "r02",
+      "question": "Which exceptions does default_retry_on retry, and which does it not?",
+      "expected_file": "libs/langgraph/langgraph/_internal/_retry.py",
+      "symbol": "default_retry_on",
+      "lines": "1-29"
+    },
+    {
+      "id": "r03",
+      "question": "How does run_with_retry compute the wait between attempts?",
+      "expected_file": "libs/langgraph/langgraph/pregel/_retry.py",
+      "symbol": "run_with_retry",
+      "lines": "582-691"
+    },
+    {
+      "id": "r04",
+      "question": "What does tools_condition return and how is it used for routing?",
+      "expected_file": "libs/prebuilt/langgraph/prebuilt/tool_node.py",
+      "symbol": "tools_condition",
+      "lines": "1634-1711"
+    },
+    {
+      "id": "r05",
+      "question": "How does add_messages merge two lists of messages, including ids and removals?",
+      "expected_file": "libs/langgraph/langgraph/graph/message.py",
+      "symbol": "add_messages",
+      "lines": "69-252"
+    },
+    {
+      "id": "r06",
+      "question": "What does StateGraph.validate check?",
+      "expected_file": "libs/langgraph/langgraph/graph/state.py",
+      "symbol": "StateGraph.validate",
+      "lines": "1133-1179"
+    },
+    {
+      "id": "r07",
+      "question": "Which tables does SqliteSaver.setup create?",
+      "expected_file": "libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/__init__.py",
+      "symbol": "SqliteSaver.setup",
+      "lines": "134-185"
+    },
+    {
+      "id": "r08",
+      "question": "What is CachePolicy and what fields does it have?",
+      "expected_file": "libs/langgraph/langgraph/types.py",
+      "symbol": "CachePolicy",
+      "lines": "600-608"
+    },
+    {
+      "id": "r09",
+      "question": "How does interrupt() pause a graph and how does the run resume?",
+      "expected_file": "libs/langgraph/langgraph/types.py",
+      "symbol": "interrupt",
+      "lines": "976-1121"
+    },
+    {
+      "id": "r10",
+      "question": "What fields does Send have and what is it used for?",
+      "expected_file": "libs/langgraph/langgraph/types.py",
+      "symbol": "Send",
+      "lines": "811-899"
+    },
+    {
+      "id": "r11",
+      "question": "What is ToolNode's default error handler?",
+      "expected_file": "libs/prebuilt/langgraph/prebuilt/tool_node.py",
+      "symbol": "_default_handle_tool_errors",
+      "lines": "405-413"
+    },
+    {
+      "id": "r12",
+      "question": "What does should_continue do in create_react_agent?",
+      "expected_file": "libs/prebuilt/langgraph/prebuilt/chat_agent_executor.py",
+      "symbol": "create_react_agent.should_continue",
+      "lines": "832-860"
+    },
+    {
+      "id": "r13",
+      "question": "What happens when the recursion limit is reached, and which error is raised?",
+      "expected_file": "libs/langgraph/langgraph/pregel/main.py",
+      "symbol": "Pregel.stream",
+      "lines": "2804-3180"
+    },
+    {
+      "id": "r14",
+      "question": "How does InMemorySaver store checkpoints?",
+      "expected_file": "libs/checkpoint/langgraph/checkpoint/memory/__init__.py",
+      "symbol": "InMemorySaver",
+      "lines": "48-890"
+    },
+    {
+      "id": "r15",
+      "question": "In add_conditional_edges, which object holds the router function and which code calls it?",
+      "expected_file": "libs/langgraph/langgraph/graph/_branch.py",
+      "symbol": "BranchSpec",
+      "lines": "83-225"
+    },
+    {
+      "id": "r16",
+      "question": "Which function saves checkpoints during a run?",
+      "expected_file": "libs/langgraph/langgraph/pregel/_loop.py",
+      "symbol": "PregelLoop._put_checkpoint",
+      "lines": "1317-1466"
+    },
+    {
+      "id": "r17",
+      "question": "What does StateGraph.compile() return, and what is its base class?",
+      "expected_file": "libs/langgraph/langgraph/graph/state.py",
+      "symbol": "StateGraph.compile",
+      "lines": "1181-1414"
+    },
+    {
+      "id": "r18",
+      "question": "What is the default recursion limit and where is it defined?",
+      "expected_file": "libs/langgraph/langgraph/_internal/_config.py",
+      "symbol": "DEFAULT_RECURSION_LIMIT",
+      "lines": "42-44"
+    },
+    {
+      "id": "r19",
+      "question": "How does create_react_agent build its graph?",
+      "expected_file": "libs/prebuilt/langgraph/prebuilt/chat_agent_executor.py",
+      "symbol": "create_react_agent",
+      "lines": "279-1003"
+    },
+    {
+      "id": "r20",
+      "question": "What error message text does ToolNode produce when a tool call fails?",
+      "expected_file": "libs/prebuilt/langgraph/prebuilt/tool_node.py",
+      "symbol": "TOOL_CALL_ERROR_TEMPLATE",
+      "lines": "125-125"
+    },
+    {
+      "id": "r21",
+      "question": "What is this repository about?",
+      "expected_file": "README.md",
+      "symbol": "README",
+      "lines": "1-82"
+    },
+    {
+      "id": "r22",
+      "question": "What does Command.PARENT do?",
+      "expected_file": "libs/langgraph/langgraph/types.py",
+      "symbol": "Command",
+      "lines": "906-955"
+    }
+  ]
+}

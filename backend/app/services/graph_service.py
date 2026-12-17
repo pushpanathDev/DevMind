@@ -1,0 +1,67 @@
+"""Callee lookup over the call_edges table, used by flow expansion in query_service."""
+
+from __future__ import annotations
+
+from ..db import CallEdge, SessionLocal
+
+
+# ─── Symbol names ──────────────────────────────────────────────────────────────
+# Chunks use "Class.method" names; call edges store the bare
+# scope name ("method") plus file paths. A qualified name is matched on its
+# bare part and narrowed to the files where its class is defined.
+
+def split_symbol(symbol: str) -> tuple[str, str | None]:
+    """'StateGraph.compile:1177-1236' -> ('compile', 'StateGraph'); 'compile' -> ('compile', None)."""
+    base = symbol.strip().split(":", 1)[0]
+    if "." in base:
+        qualifier, bare = base.rsplit(".", 1)
+        return bare, qualifier
+    return base, None
+
+
+def defining_files(repo_id: str, symbol: str) -> set[str]:
+    """Files whose chunks define `symbol` or a member of it (from the BM25 records)."""
+    from .symbol_lookup import _load_records
+
+    _, qualifier = split_symbol(symbol)
+    owner = qualifier or split_symbol(symbol)[0]
+    files: set[str] = set()
+    for rec in _load_records(repo_id):
+        base = (rec.get("symbol") or "").split(":", 1)[0]
+        if base == owner or base.startswith(owner + ".") or base == symbol:
+            files.add(rec.get("file_path", ""))
+    return files
+
+
+def _edges(repo_id: str, column: str, symbol: str, files: set[str] | None) -> list[dict]:
+    """Edges whose `column` ('caller_sym' or 'callee_sym') matches symbol.
+
+    With `files`, keep only edges in those files (caller_file for callees,
+    callee_file for callers); if that leaves nothing, return all name matches.
+    """
+    bare, _ = split_symbol(symbol)
+    names = {symbol, bare}
+    with SessionLocal() as session:
+        rows = (
+            session.query(CallEdge)
+            .filter(CallEdge.repo_id == repo_id, getattr(CallEdge, column).in_(names))
+            .all()
+        )
+        found = [r.to_dict() for r in rows]
+    if files:
+        file_key = "caller_file" if column == "caller_sym" else "callee_file"
+        narrowed = [e for e in found if e.get(file_key) in files]
+        if narrowed:
+            return narrowed
+    return found
+
+
+def _files_for(repo_id: str, symbol: str) -> set[str] | None:
+    return defining_files(repo_id, symbol) if split_symbol(symbol)[1] else None
+
+
+# ─── Primitive queries ─────────────────────────────────────────────────────────
+
+def callees(repo_id: str, symbol: str, files: set[str] | None = None) -> list[dict]:
+    """Edges called from `symbol` (what does X call). Accepts 'Class.method' or 'method'."""
+    return _edges(repo_id, "caller_sym", symbol, files if files is not None else _files_for(repo_id, symbol))

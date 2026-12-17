@@ -1,0 +1,162 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-inter: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono:  "JetBrains Mono", "Fira Code", monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background-color: #09090b;
+  color: #ececef;
+  font-family: var(--font-inter);
+}
+
+/* ─── Scrollbar ────────────────────────────────── */
+::-webkit-scrollbar       { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #25252b; border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: #38383f; }
+
+/* ─── Selection ────────────────────────────────── */
+::selection { background: rgba(59,130,246,0.25); color: #ececef; }
+
+/* ─── Dot grid background pattern ─────────────── */
+.dot-grid {
+  background-image: radial-gradient(circle, #1e1e24 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+@keyframes bg-grid-drift {
+  from { background-position: 0 0; }
+  to   { background-position: 28px 28px; }
+}
+.animate-bg-grid {
+  animation: bg-grid-drift 24s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-bg-grid { animation: none; }
+}
+
+/* ─── Cursor blink ─────────────────────────────── */
+@keyframes cursor-blink {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}
+.cursor-blink {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  background: #3b82f6;
+  border-radius: 1px;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  animation: cursor-blink 1s step-end infinite;
+}
+
+/* ─── Answer prose ─────────────────────────────── */
+.answer-prose {
+  line-height: 1.8;
+  color: #c4c5d0;
+  font-size: 0.875rem;
+}
+.answer-prose p {
+  margin-bottom: 0.75rem;
+}
+.answer-prose p:last-child { margin-bottom: 0; }
+
+.answer-prose h2 {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: #ececef;
+  margin-top: 1.25rem;
+  margin-bottom: 0.625rem;
+}
+.answer-prose h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #ececef;
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+.answer-prose h4 {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #8b8d98;
+  margin-top: 0.75rem;
+  margin-bottom: 0.375rem;
+}
+
+.answer-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.07);
+  border: 1px solid rgba(59, 130, 246, 0.14);
+  border-radius: 5px;
+  padding: 0.1em 0.45em;
+}
+
+.answer-prose pre {
+  background: #0c0c0f;
+  border: 1px solid #27272e;
+  border-radius: 10px;
+  padding: 1rem;
+  overflow-x: auto;
+  margin: 0.875rem 0;
+}
+.answer-prose pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #d4d4dc;
+  font-size: 0.79rem;
+  line-height: 1.7;
+}
+
+.answer-prose ul { margin: 0.5rem 0 0.75rem; }
+.answer-prose ol { margin: 0.5rem 0 0.75rem; }
+.answer-prose li { margin-bottom: 0.25rem; }
+
+.answer-prose strong { color: #ececef; font-weight: 600; }
+.answer-prose em     { color: #a1a1ab; }
+
+.answer-prose hr {
+  border: none;
+  border-top: 1px solid #2e2e35;
+  margin: 1rem 0;
+}
+
+/* ─── Scan line for code panels ────────────────── */
+.scan-container {
+  position: relative;
+  overflow: hidden;
+}
+.scan-container::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(59,130,246,0.18), transparent);
+  animation: scan-line 6s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes scan-line {
+  0%, 100% { top: 0%; }
+  50%       { top: 100%; }
+}
+
+/* ─── Utility: fade-in ─────────────────────────── */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}

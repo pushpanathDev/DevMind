@@ -1,0 +1,35 @@
+name: Supabase keep-alive
+
+# Supabase pauses a Free project after 7 days with too little database activity;
+# "a few user requests to the database each day" keep it awake
+# (https://supabase.com/docs/guides/platform/free-project-pausing).
+# DevMind's backend only runs locally, so nothing else queries the database while
+# it is off. This job runs one small read query a day.
+#
+# Needs the repository secret DATABASE_URL: the Supabase *pooler* URL from
+# backend/.env (GitHub's runners have no IPv6; the direct db.<ref>.supabase.co
+# host is IPv6-only). Scheduled jobs run only from the default branch.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # every day at 03:17 UTC (08:47 IST)
+  workflow_dispatch:        # "Run workflow" button in the Actions tab, to test it
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Query the database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Repository secret DATABASE_URL is not set"
+            exit 1
+          fi
+          command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+          # The app may use SQLAlchemy's driver prefix; psql needs plain postgresql://
+          url="${DATABASE_URL/postgresql+psycopg:/postgresql:}"
+          psql "$url" -v ON_ERROR_STOP=1 -tAc "select count(*) from users" > /dev/null
+          echo "Supabase answered."

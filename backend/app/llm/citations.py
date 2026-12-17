@@ -1,0 +1,166 @@
+"""Turn model-specific citation markers into [file:start-end] citations.
+
+gpt-oss cites with its own markers ("【5†L1177-L1185】", "【2†source】") or with
+the labels of the RAG context blocks ("Context 7"). The UI only links
+[file:start-end], so both are rewritten against the sources the model saw.
+
+`sources` is 1-based by position: sources[n-1] lists the (file, start, end)
+locations behind marker n (one per RAG context block; possibly several per
+agent evidence item). Markers that point at nothing are removed.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+logger = logging.getLogger("devmind.llm.citations")
+
+Source = tuple[str, int, int]
+
+# A real file location: a path with a folder, or a name with a code extension.
+# Chunk names like "StateGraph.compile:1177-1236" must not match.
+_CODE_EXT = r"(?:py|pyi|js|jsx|ts|tsx|go|rs|java|rb|kt|cs|cpp|cc|c|h|hpp|php|swift|scala|md|toml|json|ya?ml)"
+FILE_LOCATION_PATTERN = rf"((?:[\w.-]+/)+[\w.-]+\.\w+|[\w-]+\.{_CODE_EXT}):(\d+)-(\d+)"
+
+_SYMBOL_CITE_RE = re.compile(r"\[([A-Za-z_][\w.]*):(\d+)-(\d+)\]")
+_CONTEXT_RE = re.compile(
+    r"(\s*)\(?\b(?:Context|CONTEXT|Source|SOURCE)[\s  ]+(\d+)\)?"
+)
+# Markers the model invents. Seen so far: 【5†L1177-L1185】 【2†source】 【Source 2】
+# 【3:1-22】 【1:~600-610】 【[f:a-b]】 【f:a-b】 【[f:a-b]:c-d】 [source 1: f:a-b]
+# [source 3:c-d] [[f:a-b]†c-d] [[f:a-b]:c-d] [3:c-d]. Each is resolved by fix_citations.resolve.
+_FULLWIDTH_MARK_RE = re.compile(r"(\s*)【([^】]{1,200})】")
+_DOUBLE_MARK_RE = re.compile(r"(\s*)\[(\[[^\[\]]+\][^\[\]]{0,40})\]")
+_SOURCE_MARK_RE = re.compile(r"(\s*)\[(\s*source\s*\d+[^\[\]]{0,80})\]", re.I)
+_BARE_SOURCE_RE = re.compile(r"\s*\[source\]", re.I)
+# [3:2503-2506]: evidence item 3, those lines (agent run 14).
+_NUMBER_MARK_RE = re.compile(r"(\s*)\[(\d{1,3}\s*:\s*L?\d+(?:\s*[-–]\s*L?\d+)?)\]")
+# [`f:a-b`](#source-1): a markdown link whose text is the citation.
+_MD_LINK_CITE_RE = re.compile(r"\[`?" + FILE_LOCATION_PATTERN + r"`?\]\([^)\s]*\)")
+_MARK_LOCATION_RE = re.compile(FILE_LOCATION_PATTERN)
+_MARK_NUMBER_RE = re.compile(r"\s*(?:source|context)?\s*(\d+)", re.I)
+_MARK_LINES_RE = re.compile(r"L?(\d+)(?:\s*[-–]\s*L?(\d+))?")
+# Invisible or look-alike characters in model output (zero-width spaces,
+# narrow no-break spaces, no-break hyphens) that break the patterns above.
+_NORMALIZE = {0x200B: None, 0x200C: None, 0x200D: None, 0xFEFF: None,
+              0x202F: " ", 0x00A0: " ", 0x2011: "-"}
+
+
+def _cite(candidates: list[Source], first: int | None = None, last: int | None = None) -> str:
+    if first is None:
+        path, start, end = candidates[0]
+        return f"[{path}:{start}-{end}]"
+    last = last or first
+    for path, start, end in candidates:
+        if start <= first <= end:  # absolute line numbers
+            return f"[{path}:{first}-{min(last, end) if last >= first else first}]"
+    path, start, end = candidates[0]  # otherwise: offsets inside the block
+    a, b = start + first - 1, start + last - 1
+    if a > end:
+        return f"[{path}:{start}-{end}]"
+    return f"[{path}:{a}-{min(b, end)}]"
+
+
+def fix_citations(text: str, sources: list[list[Source]]) -> str:
+    text = text.translate(_NORMALIZE)
+
+    def lookup(n: str) -> list[Source] | None:
+        i = int(n) - 1
+        return sources[i] if 0 <= i < len(sources) and sources[i] else None
+
+    def resolve(inner: str) -> str:
+        """A marker's text -> [file:start-end], or "" when it points at nothing."""
+        loc = _MARK_LOCATION_RE.search(inner)
+        if loc:
+            path, a, b = loc.group(1), int(loc.group(2)), int(loc.group(3))
+            lines = _MARK_LINES_RE.search(inner[loc.end():])
+            if lines and a <= int(lines.group(1)) <= b:
+                x = int(lines.group(1))
+                y = max(int(lines.group(2) or x), x)
+                return f"[{path}:{x}-{min(y, b)}]"
+            return f"[{path}:{a}-{b}]"
+        num = _MARK_NUMBER_RE.match(inner)
+        candidates = lookup(num.group(1)) if num else None
+        if not candidates:
+            return ""
+        lines = _MARK_LINES_RE.search(inner[num.end():])
+        if lines:
+            return _cite(candidates, int(lines.group(1)), int(lines.group(2) or lines.group(1)))
+        return _cite(candidates)
+
+    def marker(m: re.Match) -> str:
+        cite = resolve(m.group(2))
+        return f"{m.group(1)}{cite}" if cite else ""
+
+    def context(m: re.Match) -> str:
+        candidates = lookup(m.group(2))
+        return f"{m.group(1)}{_cite(candidates)}" if candidates else ""
+
+    flat = [s for group in sources for s in group]
+
+    def symbol_cite(m: re.Match) -> str:
+        # [StateGraph.compile:1177-1236] -> the source file with those lines.
+        name, a, b = m.group(1), int(m.group(2)), int(m.group(3))
+        if re.fullmatch(FILE_LOCATION_PATTERN, f"{name}:{a}-{b}"):
+            return m.group(0)
+        for path, start, end in flat:
+            if (start, end) == (a, b):
+                return f"[{path}:{a}-{b}]"
+        for path, start, end in flat:
+            if start <= a <= end:
+                return f"[{path}:{a}-{b}]"
+        return m.group(0)
+
+    text = _MD_LINK_CITE_RE.sub(lambda m: f"[{m.group(1)}:{m.group(2)}-{m.group(3)}]", text)
+    text = _FULLWIDTH_MARK_RE.sub(marker, text)
+    for _ in range(3):            # [[[f:a-b]]] loses one bracket pair per pass
+        fixed = _DOUBLE_MARK_RE.sub(marker, text)
+        if fixed == text:
+            break
+        text = fixed
+    text = _SOURCE_MARK_RE.sub(marker, text)
+    text = _NUMBER_MARK_RE.sub(marker, text)
+    text = _BARE_SOURCE_RE.sub("", text)
+    text = _CONTEXT_RE.sub(context, text)
+    return _SYMBOL_CITE_RE.sub(symbol_cite, text)
+
+
+# ─── Unknown file paths ───────────────────────────────────────────────────────
+# The model sometimes names a plausible file that does not exist (run 7:
+# "libs/langgraph/langgraph/pregel.py" instead of pregel/main.py).
+
+_ANSWER_PATH_RE = re.compile(
+    r"(?:[\w.-]+/)+[\w-]+\.(?:py|pyi|js|jsx|ts|tsx|go|rs|java|rb|kt|cs|cpp|cc|c|h|hpp|php|swift|scala)\b"
+)
+
+
+def flag_unknown_files(text: str, known_files: set[str]) -> str:
+    """Mark file paths that are not in the repo (each path flagged once)."""
+    if not known_files:
+        return text
+    # A path with a dropped folder is replaced by the real path when its file name is unique.
+    by_name: dict[str, list[str]] = {}
+    for k in known_files:
+        by_name.setdefault(k.rsplit("/", 1)[-1], []).append(k)
+    for path in set(_ANSWER_PATH_RE.findall(text)):
+        if path in known_files or any(k.endswith("/" + path) for k in known_files):
+            continue
+        same_name = by_name.get(path.rsplit("/", 1)[-1], [])
+        if len(same_name) == 1:
+            text = re.sub(r"(?<![\w./-])" + re.escape(path) + r"(?![\w/-])", same_name[0], text)
+    flagged: set[str] = set()
+    out, pos = [], 0
+    for m in _ANSWER_PATH_RE.finditer(text):
+        path = m.group(0)
+        if path in flagged or path in known_files or any(k.endswith("/" + path) for k in known_files):
+            continue
+        end = m.end() + (1 if text[m.end():m.end() + 1] == "`" else 0)
+        out.append(text[pos:end] + " (not found in this repo)")
+        pos = end
+        flagged.add(path)
+    if flagged:
+        logger.info("Flagged %d file path(s) not in the repo: %s", len(flagged), sorted(flagged))
+    return "".join(out) + text[pos:]
+
+

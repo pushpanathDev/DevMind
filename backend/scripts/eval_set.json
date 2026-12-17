@@ -1,0 +1,317 @@
+{
+  "commits": {
+    "flask": "d73fa1cdcbd8b1465c151db8924ba58b1dd14e35",
+    "langgraph": "ffc3336367e8139668d11e5f0b0e6def57e7c762",
+    "requests-html": "075ac162dc62fc532037df0d98954ab840a97516"
+  },
+  "questions": [
+    {
+      "id": "f01",
+      "repo": "flask",
+      "kind": "specific",
+      "question": "How does Flask load configuration from a file named in an environment variable?",
+      "expected_file": "src/flask/config.py",
+      "symbol": "Config.from_envvar",
+      "lines": "102-124",
+      "must_include": ["from_pyfile", "RuntimeError", "silent"]
+    },
+    {
+      "id": "f03",
+      "repo": "flask",
+      "kind": "flow",
+      "question": "When I run `flask run` without --app, how does the CLI find the application object?",
+      "expected_file": "src/flask/cli.py",
+      "symbol": "find_best_app",
+      "lines": "41-91",
+      "must_include": ["wsgi.py", "find_best_app", "create_app"],
+      "note": "ScriptInfo.load_app tries wsgi.py and app.py, then locate_app calls find_best_app."
+    },
+    {
+      "id": "f05",
+      "repo": "flask",
+      "kind": "specific",
+      "question": "How is the session cookie signed and serialized?",
+      "expected_file": "src/flask/sessions.py",
+      "symbol": "SecureCookieSessionInterface",
+      "lines": "284-385",
+      "must_include": ["URLSafeTimedSerializer", "cookie-session", "TaggedJSONSerializer"]
+    },
+    {
+      "id": "f07",
+      "repo": "flask",
+      "kind": "specific",
+      "question": "How does Flask safely serve a file from a directory without path traversal?",
+      "expected_file": "src/flask/helpers.py",
+      "symbol": "send_from_directory",
+      "lines": "543-584",
+      "must_include": ["safe_join", "werkzeug"]
+    },
+    {
+      "id": "f10",
+      "repo": "flask",
+      "kind": "flow",
+      "question": "How is a template rendered and when is the template_rendered signal sent?",
+      "expected_file": "src/flask/templating.py",
+      "symbol": "_render / render_template",
+      "lines": "123-148",
+      "must_include": ["before_render_template", "get_or_select_template", "update_template_context"]
+    },
+    {
+      "id": "f13",
+      "repo": "flask",
+      "kind": "flow",
+      "question": "How does the @app.route decorator register a view function?",
+      "expected_file": "src/flask/sansio/scaffold.py",
+      "symbol": "Scaffold.route",
+      "lines": "344-373",
+      "must_include": ["add_url_rule", "endpoint"]
+    },
+    {
+      "id": "f14",
+      "repo": "flask",
+      "kind": "flow",
+      "question": "What happens when an application context is pushed and popped?",
+      "expected_file": "src/flask/ctx.py",
+      "symbol": "AppContext.push / AppContext.pop",
+      "lines": "416-504",
+      "must_include": ["appcontext_pushed", "do_teardown_appcontext", "appcontext_popped"]
+    },
+    {
+      "id": "f15",
+      "repo": "flask",
+      "kind": "specific",
+      "question": "How is the maximum allowed request body size determined for a request?",
+      "expected_file": "src/flask/wrappers.py",
+      "symbol": "Request.max_content_length",
+      "lines": "59-90",
+      "must_include": ["MAX_CONTENT_LENGTH", "_max_content_length"]
+    },
+    {
+      "id": "f16",
+      "repo": "flask",
+      "kind": "overview",
+      "question": "What does this project do?",
+      "expected_file": "README.md",
+      "symbol": "README",
+      "lines": null,
+      "must_include": ["WSGI", "Werkzeug", "Jinja"]
+    },
+    {
+      "id": "r03",
+      "repo": "langgraph",
+      "kind": "specific",
+      "question": "How does run_with_retry compute the wait between attempts?",
+      "expected_file": "libs/langgraph/langgraph/pregel/_retry.py",
+      "symbol": "run_with_retry",
+      "lines": "574-683",
+      "must_include": ["backoff_factor", "max_interval", "jitter"]
+    },
+    {
+      "id": "r05",
+      "repo": "langgraph",
+      "kind": "specific",
+      "question": "How does add_messages merge two lists of messages, including ids and removals?",
+      "expected_file": "libs/langgraph/langgraph/graph/message.py",
+      "symbol": "add_messages",
+      "lines": "64-247",
+      "must_include": ["RemoveMessage", "REMOVE_ALL_MESSAGES"]
+    },
+    {
+      "id": "r06",
+      "repo": "langgraph",
+      "kind": "specific",
+      "question": "What does StateGraph.validate check?",
+      "expected_file": "libs/langgraph/langgraph/graph/state.py",
+      "symbol": "StateGraph.validate",
+      "lines": "1129-1175",
+      "must_include": ["START", "unknown", "interrupt"]
+    },
+    {
+      "id": "r09",
+      "repo": "langgraph",
+      "kind": "flow",
+      "question": "How does interrupt() pause a graph and how does the run resume?",
+      "expected_file": "libs/langgraph/langgraph/types.py",
+      "symbol": "interrupt",
+      "lines": "903-1046",
+      "must_include": ["GraphInterrupt", "Command", "resume"]
+    },
+    {
+      "id": "r13",
+      "repo": "langgraph",
+      "kind": "flow",
+      "question": "What happens when the recursion limit is reached, and which error is raised?",
+      "expected_file": "libs/langgraph/langgraph/pregel/main.py",
+      "symbol": "Pregel.stream",
+      "lines": "2748-3112",
+      "must_include": ["GraphRecursionError", "recursion_limit"],
+      "note": "The raise is at lines 3094-3102."
+    },
+    {
+      "id": "r15",
+      "repo": "langgraph",
+      "kind": "flow",
+      "question": "In add_conditional_edges, which object holds the router function and which code calls it?",
+      "expected_file": "libs/langgraph/langgraph/graph/_branch.py",
+      "symbol": "BranchSpec",
+      "lines": "83-225",
+      "must_include": ["BranchSpec", "_route"]
+    },
+    {
+      "id": "r18",
+      "repo": "langgraph",
+      "kind": "specific",
+      "question": "What is the default recursion limit and where is it defined?",
+      "expected_file": "libs/langgraph/langgraph/_internal/_config.py",
+      "symbol": "DEFAULT_RECURSION_LIMIT",
+      "lines": "42-44",
+      "must_include": ["10007", "LANGGRAPH_DEFAULT_RECURSION_LIMIT"]
+    },
+    {
+      "id": "r20",
+      "repo": "langgraph",
+      "kind": "specific",
+      "question": "What error message text does ToolNode produce when a tool call fails?",
+      "expected_file": "libs/prebuilt/langgraph/prebuilt/tool_node.py",
+      "symbol": "TOOL_CALL_ERROR_TEMPLATE",
+      "lines": "119-119",
+      "must_include": ["Please fix your mistakes"]
+    },
+    {
+      "id": "r23",
+      "repo": "langgraph",
+      "kind": "overview",
+      "question": "What does this project do?",
+      "expected_file": "README.md",
+      "symbol": "README",
+      "lines": null,
+      "must_include": ["orchestration", "stateful", "agents"]
+    },
+    {
+      "id": "h01",
+      "repo": "requests-html",
+      "kind": "specific",
+      "question": "How does HTML.next() decide which link points to the next page?",
+      "expected_file": "requests_html.py",
+      "symbol": "HTML.next",
+      "lines": "434-475",
+      "must_include": ["DEFAULT_NEXT_SYMBOL", "rel"]
+    },
+    {
+      "id": "h02",
+      "repo": "requests-html",
+      "kind": "specific",
+      "question": "What happens when render() cannot load the page in Chromium?",
+      "expected_file": "requests_html.py",
+      "symbol": "HTML.render",
+      "lines": "603-677",
+      "must_include": ["MaxRetries", "retries", "_async_render"]
+    },
+    {
+      "id": "h03",
+      "repo": "requests-html",
+      "kind": "specific",
+      "question": "How is the encoding of a parsed page detected?",
+      "expected_file": "requests_html.py",
+      "symbol": "BaseParser.encoding",
+      "lines": "119-137",
+      "must_include": ["html_to_unicode", "default_encoding"]
+    },
+    {
+      "id": "h04",
+      "repo": "requests-html",
+      "kind": "specific",
+      "question": "Which User-Agent header does a session send by default, and how do I turn that off?",
+      "expected_file": "requests_html.py",
+      "symbol": "user_agent / BaseSession.__init__",
+      "lines": "735-772",
+      "must_include": ["mock_browser", "DEFAULT_USER_AGENT"]
+    },
+    {
+      "id": "h05",
+      "repo": "requests-html",
+      "kind": "flow",
+      "question": "How does absolute_links turn relative hrefs into absolute URLs?",
+      "expected_file": "requests_html.py",
+      "symbol": "BaseParser.absolute_links / BaseParser._make_absolute",
+      "lines": "307-339",
+      "must_include": ["_make_absolute", "base_url", "urljoin"]
+    },
+    {
+      "id": "h06",
+      "repo": "requests-html",
+      "kind": "flow",
+      "question": "How are HTMLSession and AsyncHTMLSession related, and what does the async one do differently?",
+      "expected_file": "requests_html.py",
+      "symbol": "BaseSession / HTMLSession / AsyncHTMLSession",
+      "lines": "756-845",
+      "must_include": ["BaseSession", "ThreadPoolExecutor", "run_in_executor"],
+      "note": "How two classes relate."
+    },
+    {
+      "id": "h07",
+      "repo": "requests-html",
+      "kind": "overview",
+      "question": "What does this project do?",
+      "expected_file": "README.rst",
+      "symbol": "README",
+      "lines": null,
+      "must_include": ["JavaScript", "CSS", "XPath"]
+    },
+    {
+      "id": "n01",
+      "repo": "flask",
+      "kind": "negative",
+      "question": "How does Flask's built-in rate limiter throttle requests per client IP?",
+      "expected_file": null,
+      "symbol": null,
+      "lines": null,
+      "must_include": [],
+      "note": "Key terms: rate limit, throttle."
+    },
+    {
+      "id": "n02",
+      "repo": "flask",
+      "kind": "negative",
+      "question": "How does Flask validate JWT tokens during OAuth login?",
+      "expected_file": null,
+      "symbol": null,
+      "lines": null,
+      "must_include": [],
+      "note": "Key terms: JWT, OAuth."
+    },
+    {
+      "id": "n03",
+      "repo": "langgraph",
+      "kind": "negative",
+      "question": "How does the DynamoDB checkpointer store LangGraph checkpoints?",
+      "expected_file": null,
+      "symbol": null,
+      "lines": null,
+      "must_include": [],
+      "note": "Key term: DynamoDB."
+    },
+    {
+      "id": "n04",
+      "repo": "langgraph",
+      "kind": "negative",
+      "question": "How does LangGraph hand graph nodes to Celery workers?",
+      "expected_file": null,
+      "symbol": null,
+      "lines": null,
+      "must_include": [],
+      "note": "Key term: Celery."
+    },
+    {
+      "id": "n05",
+      "repo": "requests-html",
+      "kind": "negative",
+      "question": "How does requests-html solve CAPTCHAs on the pages it fetches?",
+      "expected_file": null,
+      "symbol": null,
+      "lines": null,
+      "must_include": [],
+      "note": "Key term: CAPTCHA."
+    }
+  ]
+}

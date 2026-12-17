@@ -1,0 +1,131 @@
+// ---------- Repo ----------
+
+export type RepoStatus = "pending" | "indexing" | "ready" | "failed";
+
+export interface Repo {
+  id: string;
+  git_url: string;
+  name: string;
+  status: RepoStatus;
+  chunk_count: number;
+  file_count: number;
+  edge_count?: number;
+  last_commit_sha?: string | null;
+  error: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  avatar_url: string | null;
+}
+
+// ---------- Query ----------
+
+export interface Citation {
+  file: string;
+  start_line: number;
+  end_line: number;
+  symbol: string;
+}
+
+export interface ContextChunk {
+  file: string;
+  start_line: number;
+  end_line: number;
+  language: string;
+  symbol: string;
+  kind: string;
+  chunk_type?: "code" | "documentation" | "config" | "generated" | string;
+  code: string;
+  score: number;
+  sources: string[];
+}
+
+// ---------- Phase 2 W4: Conversations ----------
+
+export interface ConversationOut {
+  id: string;
+  repo_id: string;
+  title: string;
+  mode: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConvMessageOut {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: Citation[];
+  contexts?: ContextChunk[];
+  confidence?: number | null;
+  confidence_label?: string | null;
+  interrupted?: boolean;
+  created_at: string;
+}
+
+export interface ConversationWithMessages extends ConversationOut {
+  messages: ConvMessageOut[];
+}
+
+// ---------- Phase 2 W3: Query streaming ----------
+
+export type QueryStreamEventType =
+  | "meta"
+  | "meta_update" // confidence and label replaced after the answer (null hides the badge)
+  | "token"
+  | "replace" // full answer text with citations fixed, sent once after the last token
+  | "status"
+  | "error"
+  | "done"
+  | "rate_limit";
+
+export interface QueryStreamEvent {
+  type: QueryStreamEventType;
+  /** Emitted once before tokens start — contains citations + full context chunks */
+  citations?: Citation[];
+  contexts?: ContextChunk[];
+  confidence?: number | null;
+  confidence_label?: string | null;
+  rewritten_queries?: string[];
+  /** Emitted for each LLM output token */
+  text?: string;
+  /** Emitted on server-side error */
+  content?: string;
+  /** Emitted when Groq rate limit is hit — seconds until retry is allowed */
+  retry_after?: number;
+  code_chunks_found?: boolean;
+  retrieval_signal?: string;
+}
+
+// ---------- UI state ----------
+
+export type MessageRole = "user" | "assistant" | "error" | "rate_limit";
+
+export interface ChatMessage {
+  id: string;
+  role: MessageRole;
+  content: string;
+  citations?: Citation[];
+  contexts?: ContextChunk[];
+  /** Phase 2 W3: true while the RAG stream is actively receiving tokens */
+  streaming?: boolean;
+  /** Best rerank score [0..1]; null for overviews and refusals */
+  confidence?: number | null;
+  confidence_label?: string | null;
+  /** follow-up question rewritten from chat history */
+  rewritten_queries?: string[];
+  /** Rate limit — seconds until Groq allows a retry */
+  retry_after?: number;
+  /** The conversation ended before an assistant response was saved. */
+  responseInterrupted?: boolean;
+  /** The saved assistant response was interrupted before completion. */
+  interrupted?: boolean;
+  timestamp: Date;
+}
