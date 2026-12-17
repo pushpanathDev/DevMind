@@ -21,8 +21,8 @@ pgvector>=0.3
 rank-bm25>=0.2.2
 
 # --- AST-aware chunking ---
-tree-sitter>=0.24.0
-tree-sitter-language-pack>=1.8.0
+tree-sitter==0.26.0
+tree-sitter-language-pack==1.12.5
 
 # --- Tests ---
 pytest>=8.2.0
