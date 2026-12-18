@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import time
+from pathlib import Path
 
 from ..config import get_settings
 from ..db import Repo, SessionLocal, new_id
@@ -76,6 +77,17 @@ def _set_status(repo_id: str, **fields) -> None:
         session.commit()
 
 
+def _head_sha(repo_dir: Path) -> str | None:
+    """The cloned commit's sha, or None if git fails."""
+    result = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()[:40]
+
+
 def run_ingestion(repo_id: str) -> None:
     """Full pipeline for an existing repo row. Safe to run in a background task."""
     settings = get_settings()
@@ -131,14 +143,6 @@ def run_ingestion(repo_id: str) -> None:
         logger.info("Embedded %d chunks for repo %s in %.2fs", len(chunks), repo_id, time.perf_counter() - started)
         prog.emit(repo_id, "embed", "done")
 
-        # Drop chunks whose embeddings failed (None)
-        pairs = [(c, e) for c, e in zip(chunks, embeddings) if e is not None]
-        if len(pairs) < len(chunks):
-            logger.warning("Dropping %d/%d chunks whose embeddings failed for repo %s",
-                           len(chunks) - len(pairs), len(chunks), repo_id)
-        chunks = [p[0] for p in pairs]
-        embeddings = [p[1] for p in pairs]
-
         chunks, embeddings = deduplicator.deduplicate(chunks, embeddings)
 
         prog.emit(repo_id, "index", "start")
@@ -147,20 +151,13 @@ def run_ingestion(repo_id: str) -> None:
         edge_count = call_graph.persist_edges(repo_id, edges)
         prog.emit(repo_id, "index", "done", f"{edge_count} call edges")
 
-        # The commit sha stays None if git fails.
-        sha_run = subprocess.run(
-            ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=10,
-        )
-        last_sha = sha_run.stdout.strip()[:40] if sha_run.returncode == 0 else None
-
         _set_status(
             repo_id,
             status="ready",
             file_count=len(source_files),
             chunk_count=len(chunks),
             edge_count=edge_count,
-            last_commit_sha=last_sha,
+            last_commit_sha=_head_sha(repo_dir),
             repo_map=repo_map_text,
             error="",
         )

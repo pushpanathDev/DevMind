@@ -88,9 +88,6 @@ class GroqKeyPool:
                     return self._keys[i]
             return min(self._keys, key=lambda k: k.ready_at)
 
-    # The summarizer still calls it by this name.
-    next_entry = best_entry
-
     def mark_limited(self, api_key: str, seconds: float) -> None:
         with self._lock:
             for k in self._keys:

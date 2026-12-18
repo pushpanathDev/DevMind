@@ -55,3 +55,26 @@ def test_ingestion_stops_at_first_auth_error(monkeypatch):
     with pytest.raises(UserFacingError):
         embedder.embed_texts(["a"] * 300)   # 3 batches
     assert len(calls) == 1, "should not keep calling the API batch after batch"
+
+
+def test_failed_batch_stops_the_index(monkeypatch):
+    calls = []
+
+    class FakeModel:
+        def encode(self, texts, batch_label=""):
+            calls.append(batch_label)
+            if len(calls) == 2:
+                raise TimeoutError("timed out")
+            return [[0.0]] * len(texts)
+
+    monkeypatch.setattr(embedder, "_get_model", lambda: (FakeModel(), "api:m"))
+    with pytest.raises(UserFacingError, match="batch 2 of 3"):
+        embedder.embed_texts(["a"] * 300)   # 3 batches
+    assert len(calls) == 2
+
+
+def test_wait_seconds_caps_retry_after():
+    limited = HTTPError("https://example.invalid", 429, "Too Many", {"Retry-After": "500"}, None)
+    assert embedder._wait_seconds(0, limited) == 60
+    for attempt in range(4):
+        assert embedder._wait_seconds(attempt, TimeoutError()) == 5 * 2 ** attempt
