@@ -3,8 +3,8 @@ name: Supabase keep-alive
 # Supabase pauses a Free project after 7 days with too little database activity;
 # "a few user requests to the database each day" keep it awake
 # (https://supabase.com/docs/guides/platform/free-project-pausing).
-# DevMind's backend only runs locally, so nothing else queries the database while
-# it is off. This job runs one small read query a day.
+# The live backend only touches the database when someone uses the app, and its
+# /health check does not query it, so this job runs one small read query a day.
 #
 # Needs the repository secret DATABASE_URL: the Supabase *pooler* URL from
 # backend/.env (GitHub's runners have no IPv6; the direct db.<ref>.supabase.co
