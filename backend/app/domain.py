@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 
 
 def classify_chunk_type(file_path: str, language: str, kind: str = "") -> str:
@@ -50,9 +50,6 @@ class Chunk:
     def __post_init__(self) -> None:
         if not self.chunk_type:
             self.chunk_type = classify_chunk_type(self.file_path, self.language, self.kind)
-
-    def to_record(self) -> dict:
-        return asdict(self)
 
 
 @dataclass

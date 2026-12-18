@@ -8,8 +8,8 @@ every call expression found inside it.  The result is a set of directed edges:
 Cross-file resolution: we build a symbol index from the chunk list
 ({symbol_name: file_path}) so that when callee_sym matches a known symbol
 we can fill in callee_file.  Symbols that don't resolve (external libraries,
-dynamic calls) get callee_file=None — they are still stored so the agent can
-at least see all outbound calls.
+dynamic calls) get callee_file=None — they are still stored so all
+outbound calls are kept.
 
 Why static analysis instead of runtime tracing?
   - Works with no execution environment.

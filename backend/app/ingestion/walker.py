@@ -204,14 +204,6 @@ def _is_vendor_file(path: Path, repo_dir: Path | None = None) -> bool:
     return False
 
 
-# Maximum average line length before a file is considered minified/generated.
-# Normal source code averages 30–60 chars/line. Minified files are 1000+.
-_MAX_AVG_LINE_LEN = 300
-
-# Minimum number of lines to apply the average-line-length heuristic.
-# Very short files (< 5 lines) can legitimately have long lines.
-_MIN_LINES_FOR_AVG_CHECK = 5
-
 # Sub-directories explicitly worth descending for documentation.
 DOC_DIRS = {"docs", "doc", "documentation", "wiki", "guides", "examples"}
 

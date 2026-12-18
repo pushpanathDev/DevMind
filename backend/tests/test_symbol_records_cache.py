@@ -34,9 +34,7 @@ def test_records_are_cached_until_forget(monkeypatch):
         assert len(reads) == 1
 
         rows[0] = [{"symbol": "b"}]          # re-index
-        before = chunk_store.version("r")
         chunk_store.forget("r")
-        assert chunk_store.version("r") > before
         assert symbol_lookup._load_records("r") == [{"symbol": "b"}]
         assert len(reads) == 2
     finally:

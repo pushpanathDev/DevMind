@@ -82,14 +82,3 @@ def test_rag_stream_without_finish_reason_says_it_ended_early(monkeypatch):
 def test_rag_stream_normal_finish_has_no_note(monkeypatch):
     text, _ = _rag_answer(monkeypatch, [_chunk("Done."), _chunk("", "stop")])
     assert text == "Done."
-
-
-def test_sync_answer_cut_by_length_says_so(monkeypatch):
-    resp = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="Partial answer that stops"), finish_reason="length")],
-        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
-    )
-    monkeypatch.setattr(groq_client, "_has_sufficient_context", lambda *a: True)
-    monkeypatch.setattr(groq_client, "_sync_pool_call", lambda *a, **k: resp)
-    text, _ = groq_client.answer_with_usage("q", [])
-    assert text.startswith("Partial answer that stops") and CUT_OFF in text

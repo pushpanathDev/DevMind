@@ -17,9 +17,6 @@ terminal state (ready | failed).
 from __future__ import annotations
 
 import asyncio
-import logging
-
-logger = logging.getLogger("devmind.ingestion.progress")
 
 # repo_id → asyncio.Queue of step-event dicts
 _queues: dict[str, asyncio.Queue] = {}

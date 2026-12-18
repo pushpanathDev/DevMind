@@ -34,17 +34,6 @@ def _chunk(path, start, end):
                           symbol="s", kind="function", code="def s(): ...", score=1.0, chunk_type="code")
 
 
-def test_sync_rag_answer_is_converted(monkeypatch):
-    resp = SimpleNamespace(
-        choices=[SimpleNamespace(message=SimpleNamespace(content="See Context 1."), finish_reason="stop")],
-        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
-    )
-    monkeypatch.setattr(groq_client, "_has_sufficient_context", lambda *a: True)
-    monkeypatch.setattr(groq_client, "_sync_pool_call", lambda *a, **k: resp)
-    text, _ = groq_client.answer_with_usage("q", [_chunk("libs/a/state.py", 1177, 1236)])
-    assert text == "See [libs/a/state.py:1177-1236]."
-
-
 class _Stream:
     def __init__(self, chunks):
         self.c = list(chunks)
@@ -100,7 +89,9 @@ def test_streamed_rag_answer_gets_a_corrected_replace_event(monkeypatch):
 
 
 def _stream_events(monkeypatch, answer):
-    monkeypatch.setattr(query_service, "retrieve", lambda *a, **k: [_chunk("libs/a/state.py", 1177, 1236)])
+    chunk = _chunk("libs/a/state.py", 1177, 1236)
+    chunk.reranker_score = 0.5
+    monkeypatch.setattr(query_service, "retrieve", lambda *a, **k: [chunk])
     monkeypatch.setattr(query_service, "_get_repo_map", lambda r: None)
     monkeypatch.setattr(query_service, "_ensure_ready", lambda r: None)
     monkeypatch.setattr(chunk_store, "load_records", lambda r: [])

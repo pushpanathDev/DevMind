@@ -16,11 +16,14 @@ NOT_IN_SOURCES_PHRASES = (
 
 
 def compute_confidence(contexts: list[RetrievedChunk], synthesis_mode: bool) -> float | None:
-    """Max chunk score, or None for overviews and for questions the answer step refuses."""
+    """Max chunk score, or None for overviews, refused questions and unreranked chunks."""
     if synthesis_mode or not contexts:
         return None
     # Without a code chunk the answer step refuses the question
     if not any(c.chunk_type == "code" for c in contexts):
+        return None
+    # Reranking failed or is off: the scores are search-order scores, not relevance
+    if not any(c.reranker_score is not None for c in contexts):
         return None
     best = contexts[0].score
     for c in contexts:

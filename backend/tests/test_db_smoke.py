@@ -5,6 +5,8 @@ teardown. The app is pointed at it with schema_translate_map, not search_path
 (the Supabase transaction pooler does not keep session settings).
 """
 
+from dataclasses import asdict
+
 import pytest
 from sqlalchemy import delete, func, select
 
@@ -59,7 +61,7 @@ def test_chunk_store_on_a_throwaway_schema(schema):
     records = chunk_store.load_records(repo_id)
     assert len(records) == 3
     for rec in records:
-        assert set(rec) == set(chunks[0].to_record())
+        assert set(rec) == set(asdict(chunks[0]))
 
     with db.SessionLocal() as session:
         session.execute(delete(db.Repo).where(db.Repo.id == repo_id))

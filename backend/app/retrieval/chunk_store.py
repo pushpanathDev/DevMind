@@ -24,7 +24,6 @@ _CAMEL_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+")
 
 _records: dict[str, list[dict]] = {}
 _indexes: dict[str, object] = {}
-_versions: dict[str, int] = {}
 # Parallel searches on a cold cache must load the rows and build BM25 only once.
 _lock = threading.Lock()
 
@@ -93,7 +92,7 @@ def dense_in_file(repo_id: str, query_vec: list[float], file_path: str, k: int =
 
 
 def load_records(repo_id: str) -> list[dict]:
-    """All chunks of a repo as Chunk.to_record() dicts, cached per repo."""
+    """All chunks of a repo as dicts, cached per repo."""
     records = _records.get(repo_id)
     if records is not None:
         return records
@@ -152,8 +151,3 @@ def bm25(repo_id: str, text: str, k: int, exclude_tests: bool = False) -> list[R
 def forget(repo_id: str) -> None:
     _records.pop(repo_id, None)
     _indexes.pop(repo_id, None)
-    _versions[repo_id] = _versions.get(repo_id, 0) + 1
-
-
-def version(repo_id: str) -> int:
-    return _versions.get(repo_id, 0)

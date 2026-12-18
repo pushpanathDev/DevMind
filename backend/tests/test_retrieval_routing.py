@@ -214,14 +214,28 @@ def test_overview_questions_start_with_the_readme(monkeypatch):
 def test_confidence_is_max_score_not_first_chunk():
     from app.retrieval.confidence import compute_confidence
     chunks = [_chunk("a", score=0.2), _chunk("b", score=0.9), _chunk("c", score=0.4)]
+    for c in chunks:
+        c.reranker_score = c.score
     assert compute_confidence(chunks, False) == 0.9
+
+
+def test_confidence_none_without_reranker_scores():
+    """Eval f01: a failed rerank left search-order scores, shown as Low (0.03) on a correct answer."""
+    from app.retrieval.confidence import compute_confidence
+    chunks = [_chunk("a", score=0.03), _chunk("b", score=0.02)]
+    assert compute_confidence(chunks, False) is None
+    chunks[1].reranker_score = chunks[1].score = 0.7   # one real score is enough
+    assert compute_confidence(chunks, False) == 0.7
 
 
 def test_confidence_none_for_overview_empty_and_no_code():
     from app.retrieval.confidence import compute_confidence
-    assert compute_confidence([_chunk("a", score=0.9)], True) is None
+    code = _chunk("a", score=0.9)
+    doc = _chunk("a", chunk_type="doc", score=0.9)
+    code.reranker_score = doc.reranker_score = 0.9
+    assert compute_confidence([code], True) is None
     assert compute_confidence([], False) is None
-    assert compute_confidence([_chunk("a", chunk_type="doc", score=0.9)], False) is None
+    assert compute_confidence([doc], False) is None
 
 
 def test_confidence_label_boundaries():

@@ -5,8 +5,7 @@ the labels of the RAG context blocks ("Context 7"). The UI only links
 [file:start-end], so both are rewritten against the sources the model saw.
 
 `sources` is 1-based by position: sources[n-1] lists the (file, start, end)
-locations behind marker n (one per RAG context block; possibly several per
-agent evidence item). Markers that point at nothing are removed.
+locations behind marker n (one per RAG context block). Markers that point at nothing are removed.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ _FULLWIDTH_MARK_RE = re.compile(r"(\s*)【([^】]{1,200})】")
 _DOUBLE_MARK_RE = re.compile(r"(\s*)\[(\[[^\[\]]+\][^\[\]]{0,40})\]")
 _SOURCE_MARK_RE = re.compile(r"(\s*)\[(\s*source\s*\d+[^\[\]]{0,80})\]", re.I)
 _BARE_SOURCE_RE = re.compile(r"\s*\[source\]", re.I)
-# [3:2503-2506]: evidence item 3, those lines (agent run 14).
+# [3:2503-2506]: context block 3, those lines.
 _NUMBER_MARK_RE = re.compile(r"(\s*)\[(\d{1,3}\s*:\s*L?\d+(?:\s*[-–]\s*L?\d+)?)\]")
 # [`f:a-b`](#source-1): a markdown link whose text is the citation.
 _MD_LINK_CITE_RE = re.compile(r"\[`?" + FILE_LOCATION_PATTERN + r"`?\]\([^)\s]*\)")

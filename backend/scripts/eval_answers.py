@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import statistics
 import sys
 import time
@@ -61,6 +62,7 @@ async def main() -> None:
     if ids != ["all"]:
         questions = [q for q in questions if q["id"] in ids]
 
+    from app.llm.citations import FILE_LOCATION_PATTERN
     from app.services import query_service
 
     repo_ids = {}
@@ -78,9 +80,14 @@ async def main() -> None:
         repo_id = repo_ids[item["repo"].lower()] if repo_arg == "auto" else repo_arg
         t0 = time.monotonic()
         tokens, replaced, confidence, error, rate_limited = [], None, None, None, False
+        label, context_chunks = None, 0
         async for evt in query_service.astream_answer_question(repo_id, item["question"]):
             if evt["type"] == "meta":
                 confidence = evt["confidence"]
+                label = evt["confidence_label"]
+                context_chunks = len(evt["contexts"])
+            elif evt["type"] == "meta_update":
+                label = evt["confidence_label"]   # None: the badge is hidden
             elif evt["type"] == "token":
                 tokens.append(evt["text"])
             elif evt["type"] == "replace":
@@ -103,12 +110,15 @@ async def main() -> None:
         must_hits = [s for s in must if s.lower() in low]
         matched = [p for p in REFUSAL_PHRASES if p in low]
         seconds = round(time.monotonic() - t0, 1)
+        cited_files = sorted({m.group(1) for m in re.finditer(FILE_LOCATION_PATTERN, answer)})
         results.append({"id": item["id"], "repo": item.get("repo"), "kind": item.get("kind"),
                         "question": item["question"], "expected_file": expected,
                         "cites_expected": cites, "must_hits": must_hits,
                         "must_count": f"{len(must_hits)}/{len(must)}",
                         "must_complete": bool(must) and len(must_hits) == len(must), "refused": bool(matched),
                         "flags": answer.count(FLAG), "confidence": confidence,
+                        "confidence_label": label, "cited_files": cited_files,
+                        "context_chunks": context_chunks,
                         "seconds": seconds, "error": error, "answer": answer})
         cites_text = "-" if cites is None else ("yes" if cites else "no")
         print(f"{item['id']} {item.get('kind')} cites={cites_text} must={len(must_hits)}/{len(must)} "

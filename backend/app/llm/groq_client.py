@@ -19,12 +19,10 @@ import httpx
 
 from ..config import get_settings
 from ..domain import RetrievedChunk
-from .citations import fix_citations
 from .context import (
     _INSUFFICIENT_CONTEXT_MESSAGE,
     _build_messages,
     _has_sufficient_context,
-    context_sources,
     truncation_note,
 )
 
@@ -205,37 +203,6 @@ def helper_chat(messages: list[dict], max_tokens: int, **kwargs) -> str:
     """One helper-model call on the key pool; returns the reply text."""
     resp = _sync_pool_call(get_settings(), messages, max_tokens, **{**helper_model_kwargs(), **kwargs})
     return resp.choices[0].message.content or ""
-
-
-def answer_with_usage(
-    question: str,
-    contexts: list[RetrievedChunk],
-    *,
-    synthesis_mode: bool = False,
-    deep_mode: bool = False,
-    conversation_history: list[dict] | None = None,
-    repo_map: str | None = None,
-) -> tuple[str, dict]:
-    settings = get_settings()
-    if not settings.groq_key_list:
-        raise RuntimeError("GROQ_API_KEY / GROQ_API_KEYS is not configured")
-    if not _has_sufficient_context(question, contexts, synthesis_mode):
-        return _INSUFFICIENT_CONTEXT_MESSAGE, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-
-    messages, max_tokens = _build_messages(
-        question, contexts, synthesis_mode, settings,
-        conversation_history, deep_mode=deep_mode, repo_map=repo_map,
-    )
-    resp = _sync_pool_call(settings, messages, max_tokens)
-    usage = {}
-    for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
-        usage[name] = getattr(resp.usage, name, 0) or 0
-    finish_reason = getattr(resp.choices[0], "finish_reason", None)
-    text = fix_citations(resp.choices[0].message.content or "", context_sources(contexts))
-    if finish_reason == "length":
-        logger.warning("Answer hit max_tokens=%d (finish_reason=length)", max_tokens)
-        text += truncation_note(finish_reason)
-    return text, usage
 
 
 async def astream_answer(

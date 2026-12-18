@@ -3,7 +3,7 @@
 Why is this needed alongside RAG retrieval?
 
   RAG (embedding similarity) is probabilistic and best for fuzzy questions.
-  When a user or agent asks "show me the validate_token function" they want
+  When a user asks "show me the validate_token function" they want
   an EXACT match, not the top-5 most semantically similar chunks.  Searching
   by symbol name directly is orders of magnitude more precise for that use case.
 
@@ -97,7 +97,7 @@ def lookup(
 
     # Exact names in tests / examples come after members in the main package:
     # "should_continue" means create_react_agent.should_continue, not the
-    # nine copies in libs/cli examples (agent run 6).
+    # nine copies in libs/cli examples.
     _add([r for r in exact if not side(r)],  "exact")
     _add([r for r in member if not side(r)], "member")
     _add([r for r in exact if side(r)],      "exact")

@@ -251,8 +251,7 @@ class UsageEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
 
 
-# Embedding size of jina-embeddings-v2-base-code (EMBEDDING_MODEL in .env);
-# the config default gte-modernbert-base is also 768.
+# Embedding size of jina-embeddings-v2-base-code, the default EMBEDDING_MODEL in config.py.
 EMBEDDING_DIM = 768
 
 
