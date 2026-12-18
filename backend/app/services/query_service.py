@@ -336,77 +336,134 @@ _RETRIEVAL_TIMEOUT = 120.0
 _KEEPALIVE_INTERVAL = 15.0
 
 
+def _meta_event(contexts: list[RetrievedChunk], question: str, search_question: str,
+                is_overview: bool) -> dict:
+    """Build the meta event: the sources, the confidence and how they were found."""
+    citations = []
+    context_dicts = []
+    for chunk in contexts:
+        citations.append(chunk.citation())
+        context_dicts.append(_chunk_to_dict(chunk))
+
+    rewritten_queries = []
+    if search_question != question:
+        rewritten_queries.append(search_question)
+
+    has_code = _has_code_chunks(contexts)
+    signal = "code_evidence_found" if has_code else "no_code_evidence_documentation_fallback"
+    confidence = compute_confidence(contexts, is_overview)
+    return {
+        "type":              "meta",
+        "citations":         citations,
+        "contexts":          context_dicts,
+        "confidence":        confidence,
+        "confidence_label":  confidence_label(confidence),
+        "rewritten_queries": rewritten_queries,
+        "code_chunks_found": has_code,
+        "retrieval_signal":  signal,
+    }
+
+
+def _final_events(answer_text: str, sent_text: str, contexts: list[RetrievedChunk],
+                  repo_id: str, confidence: float | None) -> list[dict]:
+    """Return the replace and meta_update events the finished answer needs."""
+    # Markers can be split across tokens, so citations are fixed on the full
+    # text and sent once as a replacement (the UI and the saved message use it).
+    fixed = fix_citations(answer_text, context_sources(contexts))
+    known_files = set()
+    for record in symbol_lookup._load_records(repo_id):
+        known_files.add(record.get("file_path", ""))
+    fixed = flag_unknown_files(fixed, known_files)
+
+    events = []
+    if fixed != sent_text:
+        events.append({"type": "replace", "text": fixed})
+    # No badge on an answer that says the sources do not cover the question
+    if confidence is not None and says_not_in_sources(fixed):
+        events.append({"type": "meta_update", "confidence": None, "confidence_label": None})
+    return events
+
+
+def _log_timings(timings: dict[str, float], started: float) -> None:
+    """Log the total time and the seconds spent in each stage."""
+    stages = ["standalone", "decompose", "embed", "dense", "bm25", "rerank", "expand",
+              "llm_first_token", "llm_total"]
+    parts = []
+    for stage in stages:
+        parts.append(f"{stage}={timings.get(stage, 0.0):.1f}")
+    logger.info("timing total=%.1fs %s", time.perf_counter() - started, " ".join(parts))
+
+
+def _error_events(text: str) -> list[dict]:
+    """Return the error event and the done event that closes the stream."""
+    return [{"type": "error", "content": text}, {"type": "done"}]
+
+
 async def astream_answer_question(repo_id: str, question: str, final_k: int | None = None,
                                   conversation_history: list[dict] | None = None):
-    """Yield status, error, rate_limit, meta, token, replace and done events."""
-    # Retrieval can take 30–90 s when embedding retries fire; proxies with a
-    # 60 s read timeout drop a silent connection, so a status event goes out every 15 s.
+    """Yield status, error, rate_limit, meta, token, replace, meta_update and done events."""
     search_question = question
     t_start = time.perf_counter()
     timings: dict[str, float] = {}   # stage -> seconds, logged at the end
     try:
+        # Step 1: follow-ups ("which agent uses it?") are searched as standalone questions.
         if conversation_history:
-            # Follow-ups ("which agent uses it?") are searched as standalone questions.
             t = time.perf_counter()
             search_question = await asyncio.to_thread(
                 query_rewriter.standalone_question, question, conversation_history,
             )
             timings["standalone"] = time.perf_counter() - t
+
+        # Step 2: wait for retrieval. It can take 30–90 s when embedding retries fire, and
+        # proxies drop a connection silent for 60 s, so a status event goes out every 15 s.
         logger.info("Stream retrieval start | repo=%s | question=%.80s", repo_id, search_question)
         task = asyncio.create_task(
             asyncio.to_thread(retrieve, repo_id, search_question, final_k,
                               timings=timings)
         )
-        found = None
-        elapsed = 0.0
-        while elapsed < _RETRIEVAL_TIMEOUT:
-            done, _ = await asyncio.wait({task}, timeout=min(_KEEPALIVE_INTERVAL, _RETRIEVAL_TIMEOUT - elapsed))
+        contexts = None
+        time_left = _RETRIEVAL_TIMEOUT
+        while time_left > 0:
+            done, _ = await asyncio.wait({task}, timeout=min(_KEEPALIVE_INTERVAL, time_left))
             if done:
-                found = task.result()
+                contexts = task.result()
                 break
-            elapsed += _KEEPALIVE_INTERVAL
+            time_left -= _KEEPALIVE_INTERVAL
             yield {"type": "status", "content": "Retrieving…"}
-        if found is None:
+        if contexts is None:
             task.cancel()
             raise asyncio.TimeoutError()
-        contexts = found
         logger.info("Stream retrieval done  | repo=%s | chunks=%d", repo_id, len(contexts))
     except asyncio.TimeoutError:
         logger.error("Retrieval timed out after %.0fs for repo %s", _RETRIEVAL_TIMEOUT, repo_id)
-        yield {"type": "error", "content": (
+        for event in _error_events(
             f"Searching the code took longer than {_RETRIEVAL_TIMEOUT:.0f} s, usually because the "
             "embedding or LLM service is rate-limited. Please try again in a minute."
-        )}
-        yield {"type": "done"}
+        ):
+            yield event
         return
     except RepoNotReadyError:
         raise
     except Exception as exc:
         logger.error("Retrieval failed in stream: %s", exc, exc_info=True)
-        yield {"type": "error", "content": friendly_error(exc)}
-        yield {"type": "done"}
+        for event in _error_events(friendly_error(exc)):
+            yield event
         return
 
-    has_code = _has_code_chunks(contexts)
-    signal = "code_evidence_found" if has_code else "no_code_evidence_documentation_fallback"
+    # Step 3: send the sources first, so the UI can show them while the answer is written.
     is_overview = is_overview_question(question, _ensure_ready(repo_id))
-    confidence = compute_confidence(contexts, is_overview)
-    yield {
-        "type":              "meta",
-        "citations":         [c.citation() for c in contexts],
-        "contexts":          [_chunk_to_dict(c) for c in contexts],
-        "confidence":        confidence,
-        "confidence_label":  confidence_label(confidence),
-        "rewritten_queries": [search_question] if search_question != question else [],
-        "code_chunks_found": has_code,
-        "retrieval_signal":  signal,
-    }
+    meta = _meta_event(contexts, question, search_question, is_overview)
+    confidence = meta["confidence"]
+    yield meta
 
+    # Step 4: stream the answer from the LLM.
     is_deep = is_deep_question(question)
     repo_map = _get_repo_map(repo_id)
     logger.info("LLM stream start | repo=%s | synthesis=%s | deep=%s | contexts=%d | repo_map=%s",
                 repo_id, is_overview, is_deep, len(contexts), "yes" if repo_map else "no")
 
+    # Two lists because a retry can resend tokens; the saved answer must come
+    # only from the attempt that finished.
     sent: list[str] = []     # every token sent to the client
     answer: list[str] = []   # tokens of the attempt that produced the answer
     t_llm = time.perf_counter()
@@ -437,24 +494,15 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
                 groq_client.reset_async_client()
                 continue
             logger.error("LLM streaming failed: %s", exc, exc_info=True)
-            yield {"type": "error", "content": friendly_error(exc)}
-            yield {"type": "done"}
+            for event in _error_events(friendly_error(exc)):
+                yield event
             return
 
     timings["llm_total"] = time.perf_counter() - t_llm
     logger.info("LLM stream done | repo=%s | tokens_streamed=%d", repo_id, len(sent))
-    stages = ["standalone", "decompose", "embed", "dense", "bm25", "rerank", "expand",
-              "llm_first_token", "llm_total"]
-    logger.info("timing total=%.1fs %s", time.perf_counter() - t_start,
-                " ".join(f"{s}={timings.get(s, 0.0):.1f}" for s in stages))
-    # Markers can be split across tokens, so citations are fixed on the full
-    # text and sent once as a replacement (the UI and the saved message use it).
-    fixed = fix_citations("".join(answer), context_sources(contexts))
-    known = {r.get("file_path", "") for r in symbol_lookup._load_records(repo_id)}
-    fixed = flag_unknown_files(fixed, known)
-    if fixed != "".join(sent):
-        yield {"type": "replace", "text": fixed}
-    # No badge on an answer that says the sources do not cover the question
-    if confidence is not None and says_not_in_sources(fixed):
-        yield {"type": "meta_update", "confidence": None, "confidence_label": None}
+    _log_timings(timings, t_start)
+
+    # Step 5: corrections that need the full answer text, then done.
+    for event in _final_events("".join(answer), "".join(sent), contexts, repo_id, confidence):
+        yield event
     yield {"type": "done"}

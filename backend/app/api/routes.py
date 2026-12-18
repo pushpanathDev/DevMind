@@ -20,6 +20,7 @@ from ..auth import (
 from .. import limits
 from ..config import get_settings
 from ..db import Repo, SessionLocal, User
+from ..ingestion import progress as prog
 from ..schemas import (
     ConversationCreate,
     ConversationOut,
@@ -47,6 +48,39 @@ _SSE_HEADERS = {
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no",
 }
+
+
+def _sse(event: dict) -> str:
+    """Format one event as an SSE data line."""
+    return "data: " + json.dumps(event) + "\n\n"
+
+
+def _error_lines(text: str) -> list[str]:
+    """Return the SSE lines for an error event followed by done."""
+    return [_sse({"type": "error", "content": text}), _sse({"type": "done"})]
+
+
+def _clean_question(payload: QueryRequest) -> str:
+    """Return the stripped question, or raise 400 if it is empty or too long."""
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question is empty")
+    max_len = get_settings().max_question_len
+    if len(question) > max_len:
+        raise HTTPException(status_code=400, detail=f"Question exceeds {max_len} characters")
+    return question
+
+
+def _question_limit_error(user_id: str) -> str | None:
+    """Count the question against the limits; return the limit message if one is reached."""
+    with SessionLocal() as session:
+        try:
+            limits.check_question_limits(session, user_id)
+            limits.record_usage(session, user_id, "question")
+        except HTTPException as exc:
+            # Returned, not raised: the chat shows it as a stream error event.
+            return exc.detail
+    return None
 
 
 @router.get("/auth/github", tags=["auth"])
@@ -139,7 +173,6 @@ def reindex_repo(repo_id: str, background: BackgroundTasks, current_user: User =
 async def stream_repo_status(repo_id: str, current_user: User = Depends(get_current_user)) -> StreamingResponse:
     """SSE: repo status and ingestion step events until the repo is ready or failed."""
     _get_repo_or_404(repo_id, current_user.id)
-    from ..ingestion import progress as prog
 
     async def generate():
         last_status: str | None = None
@@ -152,20 +185,20 @@ async def stream_repo_status(repo_id: str, current_user: User = Depends(get_curr
             except Exception:
                 consecutive_errors += 1
                 if consecutive_errors >= 5:
-                    yield f"data: {json.dumps({'error': 'db_unavailable'})}\n\n"
+                    yield _sse({"error": "db_unavailable"})
                     break
                 await asyncio.sleep(2)
                 continue
 
             if repo is None:
-                yield f"data: {json.dumps({'error': 'not_found'})}\n\n"
+                yield _sse({"error": "not_found"})
                 break
 
             for step_event in await prog.drain(repo_id):
-                yield f"data: {json.dumps({'progress': step_event})}\n\n"
+                yield _sse({"progress": step_event})
 
             if repo.status != last_status:
-                yield f"data: {json.dumps(repo.to_dict())}\n\n"
+                yield _sse(repo.to_dict())
                 last_status = repo.status
 
             if repo.status in ("ready", "failed"):
@@ -184,42 +217,27 @@ async def stream_repo_status(repo_id: str, current_user: User = Depends(get_curr
 @router.post("/repos/{repo_id}/query/stream", tags=["query"])
 async def stream_query(repo_id: str, payload: QueryRequest, current_user: User = Depends(get_current_user)) -> StreamingResponse:
     """Stateless answer stream (SSE); the chat falls back to it when no conversation exists."""
-    settings = get_settings()
     _get_repo_or_404(repo_id, current_user.id)
-    question = payload.question.strip()
-    if not question:
-        raise HTTPException(status_code=400, detail="Question is empty")
-    if len(question) > settings.max_question_len:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Question exceeds {settings.max_question_len} characters",
-        )
-
-    limit_error = None
-    with SessionLocal() as session:
-        try:
-            limits.check_question_limits(session, current_user.id)
-            limits.record_usage(session, current_user.id, "question")
-        except HTTPException as exc:
-            limit_error = exc.detail
+    question = _clean_question(payload)
+    limit_error = _question_limit_error(current_user.id)
 
     async def generate():
         if limit_error:
-            yield f"data: {json.dumps({'type': 'error', 'content': limit_error})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            for line in _error_lines(limit_error):
+                yield line
             return
         try:
             async for evt in query_service.astream_answer_question(
                 repo_id, question, final_k=payload.final_k
             ):
-                yield f"data: {json.dumps(evt)}\n\n"
+                yield _sse(evt)
         except query_service.RepoNotReadyError as exc:
-            yield f"data: {json.dumps({'type': 'error', 'content': friendly_error(exc)})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            for line in _error_lines(friendly_error(exc)):
+                yield line
         except Exception as exc:
             logger.error("Query stream failed | repo=%s: %s", repo_id, exc, exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'content': friendly_error(exc)})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            for line in _error_lines(friendly_error(exc)):
+                yield line
 
     return StreamingResponse(
         generate(),
@@ -293,24 +311,9 @@ async def stream_conversation_query(
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     """Stream an answer inside a conversation; both turns are saved."""
-    settings = get_settings()
     _get_conv_or_404(conv_id, repo_id, current_user)
-    question = payload.question.strip()
-    if not question:
-        raise HTTPException(status_code=400, detail="Question is empty")
-    if len(question) > settings.max_question_len:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Question exceeds {settings.max_question_len} characters",
-        )
-
-    limit_error = None
-    with SessionLocal() as session:
-        try:
-            limits.check_question_limits(session, current_user.id)
-            limits.record_usage(session, current_user.id, "question")
-        except HTTPException as exc:
-            limit_error = exc.detail
+    question = _clean_question(payload)
+    limit_error = _question_limit_error(current_user.id)
 
     history = None
     if not limit_error:
@@ -324,8 +327,8 @@ async def stream_conversation_query(
 
     async def generate():
         if limit_error:
-            yield f"data: {json.dumps({'type': 'error', 'content': limit_error})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            for line in _error_lines(limit_error):
+                yield line
             return
         full_answer: list[str] = []
         citations: list[dict]  = []
@@ -370,17 +373,17 @@ async def stream_conversation_query(
                 elif evt["type"] == "done":
                     # Save before the client sees "done", so a refresh finds the contexts.
                     await save_assistant()
-                yield f"data: {json.dumps(evt)}\n\n"
+                yield _sse(evt)
         except query_service.RepoNotReadyError as exc:
             await save_assistant()
-            yield f"data: {json.dumps({'type': 'error', 'content': friendly_error(exc)})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            for line in _error_lines(friendly_error(exc)):
+                yield line
             return
         except Exception as exc:
             logger.error("Conversation query stream failed | conv=%s: %s", conv_id, exc, exc_info=True)
             await save_assistant()
-            yield f"data: {json.dumps({'type': 'error', 'content': friendly_error(exc)})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            for line in _error_lines(friendly_error(exc)):
+                yield line
             return
         finally:
             # The browser leaving cancels this generator: keep the partial answer.
