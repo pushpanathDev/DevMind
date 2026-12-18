@@ -1,255 +1,146 @@
-# DevMind — Agentic Codebase Intelligence
+# DevMind
 
-> Drop any GitHub repo URL → AST-aware RAG → citation-grounded answers with exact `file:line` references.
+Ask questions about any public GitHub repository and get answers with file:line citations, the cited source code and a confidence label.
 
----
+## Live demo
 
-## Architecture at a glance
+https://devmind.pushpanath.dev
+
+The backend runs on a free tier. After idle time it can take up to a minute to wake up, so the first request may be slow.
+
+## What it does
+
+- Indexes a public GitHub repo from its URL.
+- Hybrid search: vector similarity plus keyword (BM25) search, fused and reranked.
+- Answers cite the code as `file:start-end`, and the cited code is shown next to the answer.
+- A confidence label (High, Medium or Low) based on how well the best retrieved chunk matched the question. It is hidden for overview questions and for answers that say the topic is not in the sources.
+- Sign in with GitHub.
+- Repos and chats are separate for each user.
+
+## How it works
+
+1. Clone: the repo is cloned shallow (depth 1) from github.com, then deleted after indexing.
+2. Chunking: tree-sitter splits source files into functions, classes and similar units. Other files are cut into overlapping line windows.
+3. Embeddings: each chunk is embedded with Jina (`jina-embeddings-v2-base-code`) and stored in Postgres with pgvector. A call graph between chunks is stored too.
+4. Search: a question runs a vector search in Postgres and a BM25 search in memory.
+5. Fusion: the two result lists are merged with reciprocal rank fusion (RRF).
+6. Rerank: the Jina reranker (`jina-reranker-v2-base-multilingual`) scores the top 20 candidates.
+7. Additions: chunks for symbols named in the question, constants the code uses and files reached through the call graph are added.
+8. Answer: Groq `openai/gpt-oss-120b` writes the answer from the selected chunks. A smaller model (`openai/gpt-oss-20b`) rewrites and splits long questions.
+9. Citation check: citation markers are rewritten to `[file:start-end]`, and file names that are not in the retrieved sources are flagged.
 
 ```
-GitHub URL
-    │
-    ▼
-┌─────────────────────────────────────────────────────┐
-│  Ingestion pipeline (FastAPI BackgroundTask)         │
-│  git clone → walker → tree-sitter AST chunk         │
-│  → sentence-transformers embed                       │
-│  → Postgres (pgvector dense)  +  BM25 (sparse)      │
-└─────────────────────────────────────────────────────┘
-    │  query
-    ▼
-┌─────────────────────────────────────────────────────┐
-│  Hybrid retrieval                                    │
-│  Postgres pgvector kNN  +  BM25  → RRF fusion       │
-│  → cross-encoder rerank → top-k chunks              │
-└─────────────────────────────────────────────────────┘
-    │
-    ▼
-┌─────────────────────────────────────────────────────┐
-│  Groq (llama-3.1-8b-instant)                        │
-│  citation-grounded prompt → answer + file:line refs  │
-└─────────────────────────────────────────────────────┘
-    │
-    ▼
-  Next.js 15 UI (Space Grotesk · glassmorphism · 3D)
+question
+   |
+   +--> vector search (pgvector) --+
+   |                               +--> RRF --> rerank --> add named symbols,
+   +--> BM25 search (memory) ------+                       call-graph chunks
+                                                                |
+                         citation check <-- answer (Groq) <-----+
 ```
 
----
+## Tech stack
 
-## Prerequisites
+| Part | Technology |
+|------|------------|
+| Backend | Python, FastAPI, SQLAlchemy, Pydantic |
+| Database | PostgreSQL with pgvector |
+| Retrieval | tree-sitter chunking, pgvector, rank-bm25, reciprocal rank fusion |
+| Models | Jina embeddings and reranker, Groq gpt-oss-120b (answers), gpt-oss-20b (helper calls) |
+| Frontend | Next.js 15, React 19, TypeScript, Tailwind CSS |
+| Auth | GitHub OAuth, JWT |
+| Hosting | Render (backend), Supabase (database), Vercel (frontend) |
 
-| Tool | Version | Notes |
-|---|---|---|
-| Python | 3.11+ | `python --version` |
-| Node.js | 18+ | `node --version` |
-| npm | 9+ | bundled with Node |
-| Git | any | must be on `PATH` |
-| Groq API key | — | free tier works · [console.groq.com](https://console.groq.com) |
+## Free-tier limits
 
----
+The demo runs on free API budgets (Jina and Groq), so the code enforces limits. These are the defaults in `backend/app/config.py`. Each can be changed with an environment variable.
 
-## New device setup (complete guide)
+| Limit | Default |
+|-------|---------|
+| Repos per user | 3 |
+| Questions per user per 24 hours | 30 |
+| Questions for all users per 24 hours | 100 |
+| Indexing runs per user per 24 hours | 3 |
+| Indexing runs for all users per 24 hours | 5 |
+| Chunks per repo | 1500 |
+| Repo size | 300 MB |
+| Files per repo | 5000 |
+| File size | 512 KB |
+| Clone timeout | 120 s |
+| Question length | 2000 characters |
 
-### 1 — Clone the repo
+Only one repo can be indexed at a time. A repo that is pending or indexing makes new indexing requests wait.
 
-```bash
-git clone https://github.com/YOUR_USER/devmind.git
-cd devmind
+## Run locally
+
+Prerequisites: Python 3.10 or newer, Node.js 22, git, a PostgreSQL database with the pgvector extension, a Groq API key, a Jina API key and a GitHub OAuth app.
+
+```
+git clone https://github.com/pushpanathDev/DevMind.git
+cd DevMind
 ```
 
-Or copy the folder directly (no git required).
+GitHub OAuth app: create one in GitHub developer settings. Set the callback URL to `http://localhost:8000/auth/callback`.
 
----
+Backend:
 
-### 2 — Backend
-
-```bash
+```
 cd backend
-
-# Create and activate a virtual environment
 python -m venv .venv
-
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-
-# macOS / Linux
-source .venv/bin/activate
-
-# Install all Python dependencies
+.venv\Scripts\activate          # Windows; on Linux or macOS: source .venv/bin/activate
 pip install -r requirements.txt
-# If behind a corporate SSL proxy, add:
-#   --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
-
-# Create your environment file
-copy .env.example .env        # Windows
-cp .env.example .env          # macOS/Linux
-
-# Open .env and fill in your Groq API key:
-#   GROQ_API_KEY=gsk_xxxxxxxxxxxxxxxxxxxxxxxx
-```
-
-#### What the first run downloads automatically
-When you start the server and trigger the first ingestion, `sentence-transformers`
-downloads two models from HuggingFace (one-time, cached to `~/.cache/huggingface/`):
-
-| Model | Size | Purpose |
-|---|---|---|
-| `all-MiniLM-L6-v2` | ~80 MB | chunk embeddings |
-| `cross-encoder/ms-marco-MiniLM-L-6-v2` | ~90 MB | reranking |
-
-**On a corporate network with SSL inspection** these downloads fail.
-Use a personal Wi-Fi or a device outside the corporate proxy for first run.
-After the cache is populated, the models work on any network.
-
-You can also pre-download manually:
-
-```python
-# run once on a clean network
-from sentence_transformers import SentenceTransformer, CrossEncoder
-SentenceTransformer("all-MiniLM-L6-v2")
-CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
-```
-
-#### Start the backend
-
-```bash
-cd backend   # (if not already there)
+copy .env.example .env          # on Linux or macOS: cp .env.example .env
 uvicorn app.main:app --reload --reload-dir app
 ```
 
-API docs: [http://localhost:8000/docs](http://localhost:8000/docs)  
-Health check: [http://localhost:8000/health](http://localhost:8000/health)
+Edit `backend/.env` before starting. The variables to set:
 
----
+- `DATABASE_URL`
+- `GROQ_API_KEY` (or `GROQ_API_KEYS` for a pool of keys)
+- `EMBEDDING_API_URL`, `EMBEDDING_API_KEY` (the reranker uses the same key)
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`
+- `JWT_SECRET_KEY`, `JWT_EXPIRE_DAYS`
+- `FRONTEND_URL`
 
-### 3 — Frontend
+The backend creates its tables on startup. Check it at http://localhost:8000/health.
 
-```bash
+Frontend, in a second terminal:
+
+```
 cd frontend
-
-npm install --legacy-peer-deps
-
-# Copy env (no changes needed for local dev)
-copy .env.local.example .env.local    # Windows
-cp .env.local.example .env.local      # macOS/Linux
-
+npm install
 npm run dev
 ```
 
-Open: [http://localhost:3000](http://localhost:3000)
+Open http://localhost:3000. The defaults work for local development. To change the backend address, copy `frontend/.env.local.example` to `frontend/.env.local` and edit it.
 
-> The frontend proxies all `/api/*` calls to `:8000` via `next.config.ts`,
-> so there are no CORS issues.
-
----
-
-## Running both together (single terminal trick)
-
-```bash
-# Terminal 1
-cd devmind/backend && .venv\Scripts\Activate.ps1 && uvicorn app.main:app --reload --reload-dir app
-
-# Terminal 2
-cd devmind/frontend && npm run dev
-```
-
----
-
-## Environment variables
-
-### `backend/.env`
-
-```env
-GROQ_API_KEY=gsk_...              # Required — get from console.groq.com
-GROQ_MODEL=llama-3.1-8b-instant   # Optional override
-EMBED_MODEL=all-MiniLM-L6-v2      # Optional override
-DATA_DIR=./data                   # Where cloned repos are stored (chunks are in Postgres)
-DB_URL=sqlite:///./data/devmind.db
-```
-
-### `frontend/.env.local`
-
-```env
-BACKEND_URL=http://127.0.0.1:8000   # Where the FastAPI server runs
-```
-
----
-
-## Project structure
+## Tests
 
 ```
-devmind/
-├── backend/
-│   ├── app/
-│   │   ├── api/          routes.py
-│   │   ├── ingestion/    cloner · walker · chunker
-│   │   ├── retrieval/    embedder · vectorstore · sparse · hybrid
-│   │   ├── llm/          groq_client
-│   │   ├── services/     ingestion_service · query_service
-│   │   ├── agent/        graph · tools  (Phase 2)
-│   │   ├── config.py
-│   │   ├── security.py
-│   │   ├── db.py
-│   │   ├── domain.py
-│   │   ├── schemas.py
-│   │   └── main.py
-│   ├── tests/
-│   ├── scripts/
-│   ├── requirements.txt
-│   └── .env.example
-│
-└── frontend/
-    ├── src/
-    │   ├── app/
-    │   │   ├── page.tsx            Home — hero + URL input + repo list
-    │   │   ├── repos/[id]/page.tsx Repo — status polling + chat
-    │   │   ├── layout.tsx
-    │   │   └── globals.css
-    │   ├── components/
-    │   │   ├── ChatInterface       Q&A chat, agent toggle, thinking indicator
-    │   │   ├── ContextPanel        Slide-in retrieved chunk viewer
-    │   │   ├── CodeBlock           Line-numbered terminal-style code
-    │   │   ├── CitationBadge       Clickable file:line chips
-    │   │   ├── StatusBadge         Status pill (pending/indexing/ready/failed)
-    │   │   └── AnimatedBackground  Synthwave grid + gradient orbs
-    │   ├── hooks/
-    │   │   └── use3DTilt           Mouse-follow 3D card tilt
-    │   └── lib/
-    │       ├── api.ts              Typed fetch client
-    │       └── types.ts            TypeScript interfaces
-    ├── package.json
-    └── next.config.ts              /api/* → :8000 proxy
+cd backend
+.venv\Scripts\python.exe -m pytest -q tests
 ```
 
----
+On Linux or macOS use `.venv/bin/python`. The suite has 199 tests and takes about one minute. The frontend type check is `npx tsc --noEmit` in `frontend/`.
 
-## API endpoints
+## Evaluation
 
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/repos` | Submit a GitHub URL for indexing |
-| `GET` | `/repos` | List all repositories |
-| `GET` | `/repos/{id}` | Get repo status + metadata |
-| `POST` | `/repos/{id}/conversations/{cid}/query/stream` | Ask a question in a chat (RAG, streamed) |
-| `POST` | `/repos/{id}/conversations/{cid}/agent/stream` | Ask via the LangGraph agent (streamed) |
-| `GET` | `/health` | System health |
+`backend/scripts/eval_retrieval.py` runs the real retrieval pipeline against an indexed repo. Each question has an expected file and symbol, written down before the run. A question counts as a hit if the expected file is among the top 6 retrieved chunks. It measures retrieval only, not the quality of the written answer.
 
----
+The question sets are `backend/scripts/flask_questions.json` and `backend/scripts/rag_questions.json`. `eval_answers.py` in the same folder runs the full answer path on chosen questions and prints which files were cited.
 
-## Security notes
+## Known limitations
 
-- GitHub URL allowlist — only `github.com`, `gitlab.com`, `bitbucket.org`
-- No shell injection — git clone runs via `subprocess` with args list
-- Path traversal guard on all file reads
-- No code from cloned repos is ever executed
-- Prompt injection defence — context is wrapped in XML-style delimiters
+- Answers to overview questions (what a repo is, how it is organized) can include general knowledge that is not in the cited code.
+- Free-tier cold starts: the first request after idle time can take up to a minute.
+- Public repos only. The clone runs without credentials and only accepts github.com URLs.
+- Large repos are limited by the chunk, size and file caps above.
+- The confidence label reflects retrieval match, not whether the answer is correct.
+- The daily limits are shared across all users of the demo, so questions can be refused when the daily total is used up.
+- The Jina balance is finite and also pays for embeddings. If it runs out, indexing and questions stop working.
 
----
+## Deployment
 
-## Phase 2 roadmap
-
-- [ ] Real multi-hop LangGraph agent (PR review, call trace)
-- [ ] Streaming responses (SSE)
-- [ ] Supabase for auth + persistent storage
-- [ ] Docker compose for one-command start
-- [ ] Vercel (frontend) + Railway (backend) deploy configs
+- Backend on Render. It needs the variables listed under Run locally, with `GITHUB_CALLBACK_URL` and `FRONTEND_URL` set to the live addresses.
+- Database on Supabase: Postgres with pgvector. Use the session pooler connection string (port 5432) as `DATABASE_URL`, not the direct host.
+- Frontend on Vercel. It needs `BACKEND_URL` (server side) and `NEXT_PUBLIC_BACKEND_URL` (browser) pointing at the Render backend.
