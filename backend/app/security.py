@@ -49,14 +49,20 @@ def validate_git_url(url: str, allowed_hosts: list[str]) -> str:
     # Reject raw IPs and loopback/internal names.
     try:
         ipaddress.ip_address(host)
-        raise UnsafeUrlError("IP-literal hosts are not allowed")
+        is_ip = True
     except ValueError:
-        pass  # not an IP, good
+        is_ip = False
+    # Raised outside the try: UnsafeUrlError is a ValueError and would be swallowed
+    if is_ip:
+        raise UnsafeUrlError("IP-literal hosts are not allowed")
 
-    if host in {"localhost"} or host.endswith(".local") or host.endswith(".internal"):
+    if host == "localhost" or host.endswith(".local") or host.endswith(".internal"):
         raise UnsafeUrlError(f"Host '{host}' is not allowed")
 
-    if host not in {h.lower() for h in allowed_hosts}:
+    allowed = set()
+    for h in allowed_hosts:
+        allowed.add(h.lower())
+    if host not in allowed:
         raise UnsafeUrlError(
             f"Host '{host}' is not in the allowlist {allowed_hosts}"
         )

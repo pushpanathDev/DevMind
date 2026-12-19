@@ -41,6 +41,11 @@ def test_rejects_unsafe_urls(url):
         validate_git_url(url, ALLOWED)
 
 
+def test_rejects_ip_literal_even_if_allowlisted():
+    with pytest.raises(UnsafeUrlError, match="IP-literal"):
+        validate_git_url("https://127.0.0.1/owner/repo", ["127.0.0.1"])
+
+
 def test_repo_name_from_url():
     assert repo_name_from_url("https://github.com/owner/repo") == "owner/repo"
     assert repo_name_from_url("https://github.com/owner/repo.git") == "owner/repo"

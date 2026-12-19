@@ -139,7 +139,10 @@ def ingest_repo(payload: IngestRequest, background: BackgroundTasks, current_use
 def list_repos(current_user: User = Depends(get_current_user)) -> list[RepoOut]:
     with SessionLocal() as session:
         repos = session.query(Repo).filter(Repo.user_id == current_user.id).order_by(Repo.created_at.desc()).all()
-        return [RepoOut(**r.to_dict()) for r in repos]
+        out = []
+        for r in repos:
+            out.append(RepoOut(**r.to_dict()))
+        return out
 
 
 @router.get("/repos/{repo_id}", response_model=RepoOut, tags=["repos"])
@@ -176,25 +179,15 @@ async def stream_repo_status(repo_id: str, current_user: User = Depends(get_curr
 
     async def generate():
         last_status: str | None = None
-        consecutive_errors = 0
         while True:
-            try:
-                with SessionLocal() as session:
-                    repo = session.get(Repo, repo_id)
-                consecutive_errors = 0
-            except Exception:
-                consecutive_errors += 1
-                if consecutive_errors >= 5:
-                    yield _sse({"error": "db_unavailable"})
-                    break
-                await asyncio.sleep(2)
-                continue
+            with SessionLocal() as session:
+                repo = session.get(Repo, repo_id)
 
             if repo is None:
                 yield _sse({"error": "not_found"})
                 break
 
-            for step_event in await prog.drain(repo_id):
+            for step_event in prog.drain(repo_id):
                 yield _sse({"progress": step_event})
 
             if repo.status != last_status:
@@ -269,13 +262,18 @@ def create_conversation(repo_id: str, payload: ConversationCreate, current_user:
 def list_conversations(repo_id: str, current_user: User = Depends(get_current_user)) -> list[ConversationOut]:
     _get_repo_or_404(repo_id, current_user.id)
     rows = conversation_service.list_for_repo(repo_id, current_user.id)
-    return [ConversationOut(**r.to_dict()) for r in rows]
+    out = []
+    for r in rows:
+        out.append(ConversationOut(**r.to_dict()))
+    return out
 
 
 @router.get("/repos/{repo_id}/conversations/{conv_id}", response_model=ConversationWithMessages, tags=["conversations"])
 def get_conversation(repo_id: str, conv_id: str, current_user: User = Depends(get_current_user)) -> ConversationWithMessages:
     conv = _get_conv_or_404(conv_id, repo_id, current_user)
-    msgs = [ConvMessageOut(**m.to_dict()) for m in conv.messages]
+    msgs = []
+    for m in conv.messages:
+        msgs.append(ConvMessageOut(**m.to_dict()))
     return ConversationWithMessages(**conv.to_dict(), messages=msgs)
 
 
