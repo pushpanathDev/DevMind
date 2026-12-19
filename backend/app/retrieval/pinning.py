@@ -49,22 +49,73 @@ def _symbol_base(record: dict) -> str:
     return (record.get("symbol") or "").split(":")[0]
 
 
+def _definition_keys(records: list[dict]) -> list[tuple[str, str]]:
+    """The (file, symbol) pairs of these records, without repeats."""
+    keys: list[tuple[str, str]] = []
+    for r in records:
+        key = (r["file_path"], _symbol_base(r))
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
 def _definitions_for(name: str, others: list[str], usable: list[dict], include_peripheral: bool) -> list[dict]:
     """Records for `name`, or [] when it is unknown or too ambiguous."""
-    found = [r for r in usable if _symbol_base(r) == name or _symbol_base(r).endswith("." + name)]
-    if not found and "." in name:            # Command.PARENT -> Command
+    # Find by name: "compile" also matches "StateGraph.compile".
+    found = []
+    for r in usable:
+        base = _symbol_base(r)
+        if base == name or base.endswith("." + name):
+            found.append(r)
+    # Nothing found: try the part before the last dot (Command.PARENT -> Command).
+    if not found and "." in name:
         return _definitions_for(name.rsplit(".", 1)[0], others, usable, include_peripheral)
-    if not include_peripheral and any(not hybrid.is_peripheral(r["file_path"]) for r in found):
-        found = [r for r in found if not hybrid.is_peripheral(r["file_path"])]
-    exact = [r for r in found if _symbol_base(r) == name]
-    found = exact or found
-    definitions = {(r["file_path"], _symbol_base(r)) for r in found}
-    if len(definitions) > 2:
-        # "In create_react_agent, how does should_continue ..." -> the one inside it.
-        inside = [r for r in found if any(o in _symbol_base(r) for o in others)]
+    # Drop SDK, example and CLI files, unless that would leave nothing.
+    if not include_peripheral:
+        core = []
+        for r in found:
+            if not hybrid.is_peripheral(r["file_path"]):
+                core.append(r)
+        if core:
+            found = core
+    # Prefer records whose symbol is exactly the name.
+    exact = []
+    for r in found:
+        if _symbol_base(r) == name:
+            exact.append(r)
+    if exact:
+        found = exact
+    # More than two definitions: keep those inside the other named symbols,
+    # e.g. "In create_react_agent, how does should_continue ..." -> the one inside it.
+    if len(_definition_keys(found)) > 2:
+        inside = []
+        for r in found:
+            for other in others:
+                if other in _symbol_base(r):
+                    inside.append(r)
+                    break
         found = inside
-        definitions = {(r["file_path"], _symbol_base(r)) for r in found}
-    return found if found and len(definitions) <= 2 else []
+    if len(_definition_keys(found)) > 2:
+        return []
+    return found
+
+
+def _symbol_records(name: str, others: list[str], usable: list[dict], include_peripheral: bool) -> list[dict]:
+    """The records to pin for one name: up to two per definition, in pin order."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for r in _definitions_for(name, others, usable, include_peripheral):
+        groups.setdefault((r["file_path"], _symbol_base(r)), []).append(r)
+    result = []
+    for group in groups.values():
+        # Windows of one long definition: in line order. Overloads (same
+        # name, several whole definitions): the longest, i.e. the real one, first.
+        windowed = False
+        for r in group:
+            if ":" in (r.get("symbol") or ""):
+                windowed = True
+        group.sort(key=lambda r: r["start_line"] if windowed else r["start_line"] - r["end_line"])
+        result.extend(group[:_MAX_WINDOWS_PER_SYMBOL])
+    return result
 
 
 def pin_named_symbols(repo_id: str, question: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
@@ -76,38 +127,43 @@ def pin_named_symbols(repo_id: str, question: str, chunks: list[RetrievedChunk])
     records = symbol_lookup._load_records(repo_id)
     include_tests = hybrid.mentions_tests(question)
     include_peripheral = hybrid.mentions_peripheral(question)
-    usable = [
-        r for r in records
-        if r.get("start_line", 0) > 0
-        and (include_tests or (r.get("chunk_type") or classify_chunk_type(r["file_path"], "")) != "test")
-    ]
+    # Records with a line number; test files only when the question asks about tests.
+    usable = []
+    for r in records:
+        if r.get("start_line", 0) <= 0:
+            continue
+        chunk_type = r.get("chunk_type") or classify_chunk_type(r["file_path"], "")
+        if include_tests or chunk_type != "test":
+            usable.append(r)
 
     pinned: list[RetrievedChunk] = []
     top = max((c.score for c in chunks), default=1.0)
     constants = _constant_definitions(records)
     for name in names[:_MAX_PINNED_NAMES]:
         if name in constants:   # a module constant: the chunk that assigns it
-            for r in constants[name][:1]:
-                if len(pinned) < _MAX_PINNED_CHUNKS:
-                    pinned.append(RetrievedChunk.from_record(r, score=top + 0.01, source="symbol"))
+            if len(pinned) < _MAX_PINNED_CHUNKS:
+                pinned.append(RetrievedChunk.from_record(constants[name][0], score=top + 0.01, source="symbol"))
             continue
-        others = [n for n in names if n != name]
-        groups: dict[tuple[str, str], list[dict]] = {}
-        for r in _definitions_for(name, others, usable, include_peripheral):
-            groups.setdefault((r["file_path"], _symbol_base(r)), []).append(r)
-        for group in groups.values():
-            # Windows of one long definition: in line order. Overloads (same
-            # name, several whole definitions): the longest, i.e. the real one, first.
-            windowed = any(":" in (r.get("symbol") or "") for r in group)
-            group.sort(key=lambda r: r["start_line"] if windowed else r["start_line"] - r["end_line"])
-            for r in group[:_MAX_WINDOWS_PER_SYMBOL]:
-                if len(pinned) < _MAX_PINNED_CHUNKS:
-                    pinned.append(RetrievedChunk.from_record(r, score=top + 0.01, source="symbol"))
+        others = []
+        for n in names:
+            if n != name:
+                others.append(n)
+        for r in _symbol_records(name, others, usable, include_peripheral):
+            if len(pinned) < _MAX_PINNED_CHUNKS:
+                pinned.append(RetrievedChunk.from_record(r, score=top + 0.01, source="symbol"))
     if not pinned:
         return chunks
-    logger.debug("Exact-name lookup pinned %s", [c.symbol for c in pinned])
-    pinned_ids = {c.id for c in pinned}
-    return pinned + [c for c in chunks if c.id not in pinned_ids]
+    pinned_ids = set()
+    pinned_symbols = []
+    for c in pinned:
+        pinned_ids.add(c.id)
+        pinned_symbols.append(c.symbol)
+    logger.debug("Exact-name lookup pinned %s", pinned_symbols)
+    rest = []
+    for c in chunks:
+        if c.id not in pinned_ids:
+            rest.append(c)
+    return pinned + rest
 
 
 # ─── Constants used by the retrieved code ────────────────────────────────────
@@ -140,7 +196,9 @@ def add_used_constants(repo_id: str, chunks: list[RetrievedChunk]) -> list[Retri
     defs = _constant_definitions(records)
     if not defs:
         return chunks
-    have = {c.id for c in chunks}
+    have = set()
+    for c in chunks:
+        have.add(c.id)
     functions_by_file: dict[str, list[dict]] = {}
     for r in records:
         sym = r.get("symbol") or ""
@@ -149,14 +207,20 @@ def add_used_constants(repo_id: str, chunks: list[RetrievedChunk]) -> list[Retri
 
     def definition(name: str, file_path: str) -> dict | None:
         candidates = defs.get(name) or []
-        same_file = [r for r in candidates if r["file_path"] == file_path]
-        if same_file:
-            return same_file[0]
+        for r in candidates:
+            if r["file_path"] == file_path:
+                return r
         return candidates[0] if len(candidates) == 1 else None
 
     def used(code: str) -> list[str]:
-        assigned = {m.group(1) for m in _CONSTANT_DEF_RE.finditer(code)}
-        return [n for n in dict.fromkeys(_CONSTANT_USE_RE.findall(code)) if n not in assigned]
+        assigned = set()
+        for m in _CONSTANT_DEF_RE.finditer(code):
+            assigned.add(m.group(1))
+        names = []
+        for n in dict.fromkeys(_CONSTANT_USE_RE.findall(code)):
+            if n not in assigned:
+                names.append(n)
+        return names
 
     floor = min((c.score for c in chunks), default=0.0)
     added: list[RetrievedChunk] = []
@@ -166,29 +230,42 @@ def add_used_constants(repo_id: str, chunks: list[RetrievedChunk]) -> list[Retri
         added.append(RetrievedChunk.from_record(record, score=floor - 0.01, source="constant"))
         have.add(record["id"])
 
-    for c in [c for c in chunks if c.chunk_type == "code"][:_CONSTANT_SCAN_TOP]:
+    code_chunks = []
+    for c in chunks:
+        if c.chunk_type == "code":
+            code_chunks.append(c)
+    for c in code_chunks[:_CONSTANT_SCAN_TOP]:
         for name in used(c.code):
             r = definition(name, c.file_path)
             if r and r["id"] not in have and constants < _MAX_CONSTANT_CHUNKS:
                 add(r)
                 constants += 1
         own = (c.symbol or "").split(":", 1)[0].rsplit(".", 1)[-1]
-        called = {n for n in _CALL_NAME_RE.findall(c.code) if n != own}
+        called = set()
+        for n in _CALL_NAME_RE.findall(c.code):
+            if n != own:
+                called.add(n)
         for helper in functions_by_file.get(c.file_path, []):
             if helpers >= _MAX_HELPER_CHUNKS or constants >= _MAX_CONSTANT_CHUNKS:
                 break
             name = (helper.get("symbol") or "").split(":", 1)[0].rsplit(".", 1)[-1]
             if name not in called or helper["id"] in have:
                 continue
-            found = [d for n in used(helper.get("code") or "")
-                     if (d := definition(n, c.file_path)) and d["id"] not in have]
+            found = []
+            for n in used(helper.get("code") or ""):
+                d = definition(n, c.file_path)
+                if d and d["id"] not in have:
+                    found.append(d)
             if found:
                 add(helper)
                 helpers += 1
                 add(found[0])
                 constants += 1
     if added:
-        logger.debug("Added %d constant/helper chunk(s): %s", len(added), [a.symbol for a in added])
+        added_symbols = []
+        for a in added:
+            added_symbols.append(a.symbol)
+        logger.debug("Added %d constant/helper chunk(s): %s", len(added), added_symbols)
     return chunks + added
 
 
@@ -204,11 +281,19 @@ def pin_overview_docs(repo_id: str, chunks: list[RetrievedChunk]) -> list[Retrie
     from ..services import symbol_lookup
 
     records = symbol_lookup._load_records(repo_id)
-    readme = sorted(
-        (r for r in records if r["file_path"].lower() in ("readme.md", "readme.rst", "readme.txt", "readme")),
-        key=lambda r: r.get("start_line", 0),
-    )[:_OVERVIEW_README_SECTIONS]
+    readme = []
+    for r in records:
+        if r["file_path"].lower() in ("readme.md", "readme.rst", "readme.txt", "readme"):
+            readme.append(r)
+    readme.sort(key=lambda r: r.get("start_line", 0))
     top = max((c.score for c in chunks), default=1.0)
-    pinned = [RetrievedChunk.from_record(r, score=top + 0.01, source="overview") for r in readme]
-    pinned_ids = {c.id for c in pinned}
-    return pinned + [c for c in chunks if c.id not in pinned_ids]
+    pinned = []
+    pinned_ids = set()
+    for r in readme[:_OVERVIEW_README_SECTIONS]:
+        pinned.append(RetrievedChunk.from_record(r, score=top + 0.01, source="overview"))
+        pinned_ids.add(r["id"])
+    rest = []
+    for c in chunks:
+        if c.id not in pinned_ids:
+            rest.append(c)
+    return pinned + rest

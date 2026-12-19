@@ -74,7 +74,10 @@ def truncation_note(finish_reason: str | None, streamed_text: bool = False) -> s
 
 def context_sources(contexts: list[RetrievedChunk]) -> list[list[tuple[str, int, int]]]:
     """Citation sources in SOURCE-block order (block n = contexts[n-1])."""
-    return [[(c.file_path, c.start_line, c.end_line)] for c in contexts]
+    sources: list[list[tuple[str, int, int]]] = []
+    for c in contexts:
+        sources.append([(c.file_path, c.start_line, c.end_line)])
+    return sources
 
 
 def _has_sufficient_context(
@@ -112,7 +115,10 @@ def _chunk_budgets(
         if i in chosen:
             caps[i] = min(len(views[i]), _CHOSEN_CHUNK_CHARS, max(0, chosen_budget))
             chosen_budget -= caps[i]
-    rest = [i for i in range(len(views)) if i not in chosen]
+    rest: list[int] = []
+    for i in range(len(views)):
+        if i not in chosen:
+            rest.append(i)
     if rest:
         share = max(300, min(max_chunk_chars, (available - sum(caps)) // len(rest)))
         for i in rest:
@@ -142,16 +148,24 @@ def clipped_views(
     the hits depend on (eval r15/r20: a stitched BranchSpec and the error
     class at the end of the list were cut in the middle), then by rank.
     """
-    views = [compact(c.code) for c in contexts]
+    views: list[str] = []
+    for c in contexts:
+        views.append(compact(c.code))
 
     def group(c: RetrievedChunk) -> int:
         sources = set(c.sources)
         return 0 if sources & _PINNED_SOURCES else 1 if sources & _SUPPORTING_SOURCES else 2
 
     order = sorted(range(len(contexts)), key=lambda i: (group(contexts[i]), i))
-    chosen = {i for i, c in enumerate(contexts) if group(c) < 2}
+    chosen: set[int] = set()
+    for i, c in enumerate(contexts):
+        if group(c) < 2:
+            chosen.add(i)
     caps = _chunk_budgets(views, headers, max_chunk_chars, max_total_chars, order=order, chosen=chosen)
-    return [clip(view, cap) for view, cap in zip(views, caps)]
+    clipped: list[str] = []
+    for view, cap in zip(views, caps):
+        clipped.append(clip(view, cap))
+    return clipped
 
 
 def build_context_block(
@@ -161,10 +175,10 @@ def build_context_block(
 ) -> str:
     # The header starts with the citation itself, so the model can copy it
     # instead of inventing "Context N" references.
-    headers = [
-        f"=== SOURCE {i}: [{c.file_path}:{c.start_line}-{c.end_line}] ({c.chunk_type} {c.kind} {c.symbol}) ==="
-        for i, c in enumerate(contexts, start=1)
-    ]
+    headers: list[str] = []
+    for i, c in enumerate(contexts, start=1):
+        citation = f"[{c.file_path}:{c.start_line}-{c.end_line}]"
+        headers.append(f"=== SOURCE {i}: {citation} ({c.chunk_type} {c.kind} {c.symbol}) ===")
     codes = clipped_views(contexts, headers, max_chunk_chars, max_total_chars)
     parts: list[str] = []
     total = 0
@@ -238,10 +252,9 @@ def _build_messages(
     else:
         max_tokens = settings.groq_max_tokens
 
-    history = [
-        {"role": turn["role"], "content": turn["content"][:_HISTORY_TURN_CHARS]}
-        for turn in conversation_history or []
-    ]
+    history: list[dict] = []
+    for turn in conversation_history or []:
+        history.append({"role": turn["role"], "content": turn["content"][:_HISTORY_TURN_CHARS]})
 
     # Whatever the system prompt, history and question leave goes to the code.
     request_chars = int((_REQUEST_TOKEN_LIMIT - max_tokens - _REQUEST_MARGIN_TOKENS) * _CHARS_PER_TOKEN)

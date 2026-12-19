@@ -70,7 +70,9 @@ class GroqKeyPool:
     def __init__(self, api_keys: list[str]) -> None:
         if not api_keys:
             raise ValueError("GroqKeyPool requires at least one API key")
-        self._keys = [_Key(k) for k in api_keys]
+        self._keys = []
+        for k in api_keys:
+            self._keys.append(_Key(k))
         self._next = 0
         self._lock = threading.Lock()   # the summarizer calls from several threads
 

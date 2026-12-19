@@ -88,8 +88,11 @@ def _build_tree(by_file: dict[str, list[Chunk]]) -> dict:
             node = node.setdefault(part + "/", {})
 
         filename = parts[-1]
-        symbols = [_symbol_label(c) for c in chunks]
-        symbols = [s for s in symbols if s]
+        symbols = []
+        for c in chunks:
+            label = _symbol_label(c)
+            if label:
+                symbols.append(label)
         node[filename] = {"_symbols": symbols}
 
     return root

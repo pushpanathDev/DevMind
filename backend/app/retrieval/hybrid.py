@@ -25,7 +25,9 @@ def _rerank_scores(question: str, candidates: list[RetrievedChunk]) -> list[floa
         return None
     # Path and symbol name tell the reranker which function a window of code
     # belongs to; collapsed docstrings leave room for the body in its 512 tokens.
-    texts = [f"{c.file_path} {c.symbol}\n{compact(c.code)}" for c in candidates]
+    texts: list[str] = []
+    for c in candidates:
+        texts.append(f"{c.file_path} {c.symbol}\n{compact(c.code)}")
     return reranker_api.score(question, texts)
 
 
@@ -56,6 +58,75 @@ def _rrf_fuse(
     return sorted(fused.values(), key=lambda c: c.score, reverse=True)
 
 
+def _add_time(timings: dict, stage: str, started: float) -> None:
+    """Add the seconds since `started` to a stage."""
+    timings[stage] = timings.get(stage, 0.0) + time.perf_counter() - started
+
+
+def _search(
+    repo_id: str, question: str, exclude_tests: bool, timings: dict,
+) -> tuple[list[float], list[RetrievedChunk], list[RetrievedChunk]]:
+    """Question vector, dense hits and BM25 hits."""
+    settings = get_settings()
+
+    # BM25 does not need the vector, so it runs in a thread while the question
+    # is embedded and searched. The stage timings overlap: their sum can be
+    # more than the wall time.
+    def run_bm25() -> list[RetrievedChunk]:
+        started = time.perf_counter()
+        hits = chunk_store.bm25(repo_id, question, settings.sparse_k, exclude_tests=exclude_tests)
+        _add_time(timings, "bm25", started)
+        return hits
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        sparse_future = pool.submit(run_bm25)
+        started = time.perf_counter()
+        query_vec = embedder.embed_query(question)
+        _add_time(timings, "embed", started)
+        started = time.perf_counter()
+        dense_hits = chunk_store.dense(repo_id, query_vec, settings.dense_k, exclude_tests=exclude_tests)
+        _add_time(timings, "dense", started)
+        sparse_hits = sparse_future.result()
+    return query_vec, dense_hits, sparse_hits
+
+
+def _fill_with_tests(
+    repo_id: str, question: str, query_vec: list[float], fused: list[RetrievedChunk], timings: dict,
+) -> None:
+    """Search again with tests included and append the chunks not in `fused` yet."""
+    settings = get_settings()
+    started = time.perf_counter()
+    dense_hits = chunk_store.dense(repo_id, query_vec, settings.dense_k)
+    _add_time(timings, "dense", started)
+    started = time.perf_counter()
+    sparse_hits = chunk_store.bm25(repo_id, question, settings.sparse_k)
+    _add_time(timings, "bm25", started)
+
+    seen: set[str] = set()
+    for c in fused:
+        seen.add(c.id)
+    for c in _rrf_fuse([dense_hits, sparse_hits], settings.rrf_k):
+        if c.id not in seen:
+            fused.append(c)
+
+
+def _apply_rerank(question: str, candidates: list[RetrievedChunk], timings: dict) -> None:
+    """Score and sort the candidates with the reranker; if it fails they keep the RRF order."""
+    scores = None
+    started = time.perf_counter()
+    try:
+        scores = _rerank_scores(question, candidates)
+    except Exception as exc:  # noqa: BLE001 — reranking is optional
+        logger.warning("Reranking failed; keeping RRF order: %s", exc)
+    _add_time(timings, "rerank", started)
+    if scores is None:
+        return
+    for c, score in zip(candidates, scores):
+        c.reranker_score = float(score)
+        c.score = float(score)
+    candidates.sort(key=lambda c: c.score, reverse=True)
+
+
 def retrieve(
     repo_id: str,
     question: str,
@@ -73,58 +144,17 @@ def retrieve(
     # candidate pool. Leave them out unless the question is about tests.
     exclude_tests = not mentions_tests(question)
 
-    # ── 1. Dense + BM25 search ────────────────────────────────────────────────
-    # BM25 does not need the vector, so it runs in a thread while the question
-    # is embedded and searched. The stage timings overlap now: embed + dense +
-    # bm25 can add up to more than the wall time.
-    def run_bm25() -> list[RetrievedChunk]:
-        t0 = time.perf_counter()
-        hits = chunk_store.bm25(repo_id, question, settings.sparse_k, exclude_tests=exclude_tests)
-        timings["bm25"] = timings.get("bm25", 0.0) + time.perf_counter() - t0
-        return hits
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        sparse_future = pool.submit(run_bm25)
-        t = time.perf_counter()
-        query_vec = embedder.embed_query(question)
-        timings["embed"] = timings.get("embed", 0.0) + time.perf_counter() - t
-        t = time.perf_counter()
-        dense_hits = chunk_store.dense(repo_id, query_vec, settings.dense_k, exclude_tests=exclude_tests)
-        timings["dense"] = timings.get("dense", 0.0) + time.perf_counter() - t
-        sparse_hits = sparse_future.result()
-
-    # ── 2. RRF fusion ─────────────────────────────────────────────────────────
+    query_vec, dense_hits, sparse_hits = _search(repo_id, question, exclude_tests, timings)
     fused = _rrf_fuse([dense_hits, sparse_hits], settings.rrf_k)
     if exclude_tests and len(fused) < final_k:
         # Not enough non-test code: let test chunks fill the remaining slots.
-        seen = {c.id for c in fused}
-        t = time.perf_counter()
-        more_dense = chunk_store.dense(repo_id, query_vec, settings.dense_k)
-        timings["dense"] = timings.get("dense", 0.0) + time.perf_counter() - t
-        t = time.perf_counter()
-        more_bm25 = chunk_store.bm25(repo_id, question, settings.sparse_k)
-        timings["bm25"] = timings.get("bm25", 0.0) + time.perf_counter() - t
-        with_tests = _rrf_fuse([more_dense, more_bm25], settings.rrf_k)
-        fused += [c for c in with_tests if c.id not in seen]
+        _fill_with_tests(repo_id, question, query_vec, fused, timings)
     if not fused:
         return []
 
     candidates = fused[: settings.rerank_top_n]
-
-    # ── 3. Cross-encoder reranking ────────────────────────────────────────────
-    rerank_scores = None
     if rerank:
-        t = time.perf_counter()
-        try:
-            rerank_scores = _rerank_scores(question, candidates)
-        except Exception as exc:  # noqa: BLE001 — reranking is optional
-            logger.warning("Reranking failed; keeping RRF order: %s", exc)
-        timings["rerank"] = timings.get("rerank", 0.0) + time.perf_counter() - t
-    if rerank_scores is not None:
-        for c, s in zip(candidates, rerank_scores):
-            c.reranker_score = float(s)
-            c.score = float(s)
-        candidates.sort(key=lambda c: c.score, reverse=True)
+        _apply_rerank(question, candidates, timings)
 
     # Stable re-sort: fill-in test chunks, then SDK/client/integration code,
     # rank after the main package unless the question asks for them.

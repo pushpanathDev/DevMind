@@ -56,8 +56,11 @@ def stitch_context(
     if not chunks:
         return chunks
 
-    already_retrieved_ids = {c.id for c in chunks}
-    already_retrieved_files = {c.file_path for c in chunks}
+    already_retrieved_ids: set[str] = set()
+    already_retrieved_files: set[str] = set()
+    for c in chunks:
+        already_retrieved_ids.add(c.id)
+        already_retrieved_files.add(c.file_path)
 
     callee_symbols = _collect_cross_file_callees(chunks, repo_id)
     if not callee_symbols:
@@ -122,7 +125,10 @@ def _collect_cross_file_callees(
         if c.symbol:
             rank_by_caller.setdefault((c.file_path, c.symbol.split(":", 1)[0]), rank)
             rank_by_caller.setdefault((c.file_path, _bare(c.symbol)), rank)
-    caller_syms = list({sym for _, sym in rank_by_caller})
+    caller_syms: list[str] = []
+    for _, sym in rank_by_caller:
+        if sym not in caller_syms:
+            caller_syms.append(sym)
     caller_files = list(rank_by_file)
     if not caller_syms and not caller_files:
         return []
@@ -158,7 +164,7 @@ def _collect_cross_file_callees(
                 results.append((edge.callee_sym, edge.callee_file, edge.edge_type))
                 seen.add(edge.callee_sym)
     except Exception as exc:
-        logger.debug("Call graph lookup for stitching failed (non-fatal): %s", exc)
+        logger.warning("Call graph lookup for stitching failed for repo %s: %s", repo_id, exc)
 
     return results
 
@@ -176,23 +182,32 @@ def _fetch_callee_chunk(
     from ..services.symbol_lookup import _load_records
 
     try:
-        in_file = [r for r in _load_records(repo_id)
-                   if r.get("file_path") == file_path and r.get("start_line", 0) > 0]
+        in_file: list[dict] = []
+        for r in _load_records(repo_id):
+            if r.get("file_path") == file_path and r.get("start_line", 0) > 0:
+                in_file.append(r)
         bare = symbol.rsplit(".", 1)[-1]
 
         def base(r: dict) -> str:
             return (r.get("symbol") or "").split(":", 1)[0]
 
-        named = [r for r in in_file if base(r) == symbol or base(r).endswith("." + bare) or base(r) == bare]
+        named: list[dict] = []
+        for r in in_file:
+            name = base(r)
+            if name == symbol or name == bare or name.endswith("." + bare):
+                named.append(r)
         if named:
             # The real definition, not an @overload stub before it (Pregel.stream).
             return RetrievedChunk.from_record(min(named, key=lambda r: (
                 (r.get("code") or "").lstrip().startswith("@overload"), r["start_line"])))
         definition = re.compile(rf"\b(?:def|class|function)\s+{re.escape(bare)}\b")
-        defining = [r for r in in_file if definition.search(r.get("code") or "")]
+        defining: list[dict] = []
+        for r in in_file:
+            if definition.search(r.get("code") or ""):
+                defining.append(r)
         if defining:
             return RetrievedChunk.from_record(min(defining, key=lambda r: r["end_line"] - r["start_line"]))
     except Exception as exc:
-        logger.debug("Callee chunk fetch failed for %s: %s", symbol, exc)
+        logger.warning("Callee chunk fetch failed for %s in repo %s: %s", symbol, repo_id, exc)
 
     return None

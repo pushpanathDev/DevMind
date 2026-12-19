@@ -175,7 +175,9 @@ def _is_vendor_file(path: Path, repo_dir: Path | None = None) -> bool:
     except ValueError:
         return False
 
-    rel_parts = [p.lower() for p in rel_parts_raw]
+    rel_parts = []
+    for p in rel_parts_raw:
+        rel_parts.append(p.lower())
 
     # 3. Any ancestor dir is in SKIP_DIRS
     for part in rel_parts:

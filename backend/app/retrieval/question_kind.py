@@ -86,7 +86,10 @@ def is_overview_question(question: str, repo_name: str | None = None) -> bool:
         # The name itself (LangGraph) must not count as a code token.
         rest, count = _repo_name_re(repo_name).subn(" ", question)
         if count > 0:
-            words = [w for w in re.split(r"[^a-z]+", rest.lower()) if w]
+            words = []
+            for w in re.split(r"[^a-z]+", rest.lower()):
+                if w:
+                    words.append(w)
             if all(w in _WHOLE_REPO_WORDS for w in words):
                 return True
             question = rest

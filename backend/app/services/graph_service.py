@@ -47,10 +47,15 @@ def _edges(repo_id: str, column: str, symbol: str, files: set[str] | None) -> li
             .filter(CallEdge.repo_id == repo_id, getattr(CallEdge, column).in_(names))
             .all()
         )
-        found = [r.to_dict() for r in rows]
+        found = []
+        for r in rows:
+            found.append(r.to_dict())
     if files:
         file_key = "caller_file" if column == "caller_sym" else "callee_file"
-        narrowed = [e for e in found if e.get(file_key) in files]
+        narrowed = []
+        for e in found:
+            if e.get(file_key) in files:
+                narrowed.append(e)
         if narrowed:
             return narrowed
     return found

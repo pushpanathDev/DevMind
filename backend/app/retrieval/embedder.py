@@ -214,7 +214,10 @@ def embed_queries(texts: list[str]) -> list[list[float]]:
             if len(_query_cache) >= _QUERY_CACHE_SIZE:
                 _query_cache.pop(next(iter(_query_cache)), None)   # drop the oldest
             _query_cache[text] = vec
-    return [list(found[text]) for text in texts]
+    out = []
+    for text in texts:
+        out.append(list(found[text]))
+    return out
 
 
 def _embed_uncached(texts: list[str]) -> list[list[float]]:

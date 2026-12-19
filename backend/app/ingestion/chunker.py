@@ -550,7 +550,10 @@ def _body_chunks(
 ) -> list[Chunk]:
     """The definition's own lines in order; inner definitions become one-line placeholders."""
     settings = get_settings()
-    inner_lines = {i for c in chunks for i in range(c.start_line, c.end_line + 1)}
+    inner_lines = set()
+    for c in chunks:
+        for i in range(c.start_line, c.end_line + 1):
+            inner_lines.add(i)
     entries: list[tuple[int, str]] = []
     first, last = min(own), max(own)
     n = first
@@ -697,13 +700,7 @@ def chunk_file(sf: SourceFile, repo_id: str) -> list[Chunk]:
     parser = _get_parser(sf.language)
     if parser is not None:
         try:
-            # tree-sitter >= 0.24 / language-pack >= 1.8 changed parse() to
-            # expect a str; older versions expect bytes.  Try str first, then
-            # fall back to bytes so the code works across both API generations.
-            try:
-                tree = parser.parse(text)
-            except TypeError:
-                tree = parser.parse(source)
+            tree = parser.parse(source)  # tree-sitter 0.26 takes bytes
             root = _get_root(tree)
             spans: list[tuple[int, int, str]] = []
             chunks = _collect(root, source, sf, repo_id, spans=spans)
@@ -715,8 +712,8 @@ def chunk_file(sf: SourceFile, repo_id: str) -> list[Chunk]:
                 if sf.language == "python":
                     _label_docstring_windows(chunks, _docstring_lines(root))
                 return chunks
-        except Exception:
-            pass  # fall through to window split
+        except Exception as exc:
+            logger.warning("AST chunking failed for %s: %s", sf.rel_path, exc)  # falls through to window split
 
     # Fallback: no parser, no definitions, or parse failure.
     lines = text.split("\n")

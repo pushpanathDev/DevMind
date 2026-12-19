@@ -60,7 +60,11 @@ async def main() -> None:
     out = Path(sys.argv[5]) if len(sys.argv) > 5 else None
     questions = json.loads(questions_file.read_text(encoding="utf-8"))["questions"]
     if ids != ["all"]:
-        questions = [q for q in questions if q["id"] in ids]
+        picked = []
+        for q in questions:
+            if q["id"] in ids:
+                picked.append(q)
+        questions = picked
 
     from app.llm.citations import FILE_LOCATION_PATTERN
     from app.services import query_service
@@ -107,10 +111,19 @@ async def main() -> None:
         if expected:
             cites = expected in answer or expected.split("/")[-1] in answer
         must = item.get("must_include", [])
-        must_hits = [s for s in must if s.lower() in low]
-        matched = [p for p in REFUSAL_PHRASES if p in low]
+        must_hits = []
+        for s in must:
+            if s.lower() in low:
+                must_hits.append(s)
+        matched = []
+        for p in REFUSAL_PHRASES:
+            if p in low:
+                matched.append(p)
         seconds = round(time.monotonic() - t0, 1)
-        cited_files = sorted({m.group(1) for m in re.finditer(FILE_LOCATION_PATTERN, answer)})
+        cited = set()
+        for m in re.finditer(FILE_LOCATION_PATTERN, answer):
+            cited.add(m.group(1))
+        cited_files = sorted(cited)
         results.append({"id": item["id"], "repo": item.get("repo"), "kind": item.get("kind"),
                         "question": item["question"], "expected_file": expected,
                         "cites_expected": cites, "must_hits": must_hits,
@@ -127,13 +140,21 @@ async def main() -> None:
         if out:
             out.write_text(json.dumps({"results": results}, indent=2), encoding="utf-8")
 
-    done_ids = {r["id"] for r in results}
-    missing = [q["id"] for q in questions if q["id"] not in done_ids]
+    done_ids = set()
+    for r in results:
+        done_ids.add(r["id"])
+    missing = []
+    for q in questions:
+        if q["id"] not in done_ids:
+            missing.append(q["id"])
 
     print(f"\n{'kind':<10}{'count':>6}{'cites':>7}{'must':>6}{'refused':>9}{'flags>0':>9}{'med s':>7}")
     summary = {}
     for kind in ("specific", "flow", "overview", "negative", None):
-        rows = [r for r in results if r["kind"] == kind]
+        rows = []
+        for r in results:
+            if r["kind"] == kind:
+                rows.append(r)
         if not rows:
             continue
         cited = sum(1 for r in rows if r["cites_expected"])

@@ -1,4 +1,4 @@
-"""P2.3 — Semantic deduplication at index time.
+"""Semantic deduplication at index time.
 
 Problem
 ───────
@@ -25,13 +25,14 @@ Conservative design choices:
     preserve intentional re-declarations across files.
   - AST-chunked code (functions, classes) is never deduplicated — only window
     chunks where overlap is structural, not semantic.
-  - Deduplication is per-repo and non-destructive: the original chunk list is
-    unchanged if numpy is unavailable.
+  - Deduplication is per-repo and non-destructive.
 """
 
 from __future__ import annotations
 
 import logging
+
+import numpy as np
 
 from ..domain import Chunk
 
@@ -55,16 +56,6 @@ def deduplicate(
         (deduplicated_chunks, deduplicated_embeddings) — parallel lists,
         safe to pass directly to chunk_store.add_chunks().
     """
-    if len(chunks) != len(embeddings):
-        logger.warning("Chunk/embedding count mismatch — skipping deduplication")
-        return chunks, embeddings
-
-    try:
-        import numpy as np
-    except ImportError:
-        logger.debug("numpy not available — skipping deduplication")
-        return chunks, embeddings
-
     vecs = np.array(embeddings, dtype=np.float32)
 
     kept_indices: list[int] = []
@@ -105,6 +96,9 @@ def deduplicate(
             len(kept_indices), len(chunks), total_dropped, threshold,
         )
 
-    deduped_chunks = [chunks[i] for i in kept_indices]
-    deduped_embeddings = [embeddings[i] for i in kept_indices]
+    deduped_chunks = []
+    deduped_embeddings = []
+    for i in kept_indices:
+        deduped_chunks.append(chunks[i])
+        deduped_embeddings.append(embeddings[i])
     return deduped_chunks, deduped_embeddings

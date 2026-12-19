@@ -287,7 +287,11 @@ def _import_hints(rel_path: str, text: str, language: str) -> list[str]:
                 elif p not in ("", "."):
                     resolved.append(p)
             hints.append("/".join(resolved).rsplit(".", 1)[0])
-    return [h for h in hints if h]
+    kept = []
+    for h in hints:
+        if h:
+            kept.append(h)
+    return kept
 
 
 def _import_match(file_path: str, hint: str) -> int:
@@ -418,14 +422,17 @@ def extract_edges(
     always window-chunked anyway so there's no AST to walk).
     """
     definitions = build_definition_index(chunks)
-    source_paths = {str(sf.abs_path.resolve()): sf.rel_path for sf in source_files}
+    source_paths = {}
+    for sf in source_files:
+        source_paths[str(sf.abs_path.resolve())] = sf.rel_path
     all_edges: dict[tuple[str, str, str, str], dict] = {}  # global dedup across files
 
-    texts = {sf.rel_path: read_text(sf.abs_path) for sf in source_files}
-    imports = {
-        sf.rel_path: _import_hints(sf.rel_path, texts[sf.rel_path] or "", sf.language)
-        for sf in source_files
-    }
+    texts = {}
+    for sf in source_files:
+        texts[sf.rel_path] = read_text(sf.abs_path)
+    imports = {}
+    for sf in source_files:
+        imports[sf.rel_path] = _import_hints(sf.rel_path, texts[sf.rel_path] or "", sf.language)
     resolve = make_resolver(definitions, imports)
 
     for sf in source_files:
@@ -442,10 +449,7 @@ def extract_edges(
             continue  # language not supported for AST → skip
 
         try:
-            try:
-                tree = parser.parse(text)
-            except TypeError:
-                tree = parser.parse(text.encode("utf-8"))
+            tree = parser.parse(text.encode("utf-8"))
             _walk(_get_root(tree), sf, sf.language, None, resolve, all_edges)
         except Exception as exc:
             logger.debug("Call-graph walk failed for %s: %s", sf.rel_path, exc)

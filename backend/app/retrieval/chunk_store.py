@@ -102,7 +102,9 @@ def load_records(repo_id: str) -> list[dict]:
             return records
         stmt = select(*_COLUMNS).where(ChunkRow.repo_id == repo_id).order_by(ChunkRow.file_path, ChunkRow.start_line)
         with SessionLocal() as session:
-            records = [dict(row._mapping) for row in session.execute(stmt)]
+            records = []
+            for row in session.execute(stmt):
+                records.append(dict(row._mapping))
         # Evict the oldest repo when full.
         while len(_records) >= MAX_CACHED_REPOS:
             oldest = next(iter(_records))

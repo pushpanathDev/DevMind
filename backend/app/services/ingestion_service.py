@@ -139,7 +139,10 @@ def run_ingestion(repo_id: str) -> None:
 
         prog.emit(repo_id, "embed", "start")
         started = time.perf_counter()
-        embeddings = embedder.embed_texts([_embedding_text(c) for c in chunks])
+        texts = []
+        for c in chunks:
+            texts.append(_embedding_text(c))
+        embeddings = embedder.embed_texts(texts)
         logger.info("Embedded %d chunks for repo %s in %.2fs", len(chunks), repo_id, time.perf_counter() - started)
         prog.emit(repo_id, "embed", "done")
 

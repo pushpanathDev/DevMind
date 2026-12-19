@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import builtins
 import logging
 import re
 
 from ..domain import RetrievedChunk
+from ..services import graph_service, symbol_lookup
 from . import chunk_store, embedder
 
 logger = logging.getLogger("devmind.query")
@@ -49,14 +51,24 @@ def flow_start_targets(question: str) -> tuple[list[str], list[str]]:
     return symbols, files
 
 
+def _defines_start(record: dict, symbol: str, start_files: set[str]) -> bool:
+    """True when the record is a window of `symbol`, in a start file if the question names one."""
+    if record.get("symbol", "").split(":", 1)[0] != symbol:
+        return False
+    path = record.get("file_path", "")
+    return not start_files or any(path.endswith(f) for f in start_files)
+
+
 def _base_class_files(symbol: str, start_files: set[str], records: list[dict]) -> list[tuple[str, str]]:
     """(file, base class) for base classes of classes the symbol's code instantiates."""
-    by_class = {r["symbol"]: r for r in records if r.get("kind") == "class"}
-    code = "\n".join(
-        r.get("code", "") for r in records
-        if r.get("symbol", "").split(":", 1)[0] == symbol
-        and (not start_files or any(r.get("file_path", "").endswith(f) for f in start_files))
-    )
+    by_class: dict[str, dict] = {}
+    code_parts: list[str] = []
+    for r in records:
+        if r.get("kind") == "class":
+            by_class[r["symbol"]] = r
+        if _defines_start(r, symbol, start_files):
+            code_parts.append(r.get("code", ""))
+    code = "\n".join(code_parts)
     found: list[tuple[str, str]] = []
     for cls in dict.fromkeys(_INSTANTIATION_RE.findall(code)):
         header = by_class.get(cls)
@@ -71,42 +83,41 @@ def _base_class_files(symbol: str, start_files: set[str], records: list[dict]) -
     return found
 
 
-def expand_flow_start(
-    repo_id: str, question: str, chunks: list[RetrievedChunk],
-) -> list[RetrievedChunk]:
-    """Add the best code chunk from up to 5 files the named start symbol flows into."""
-    import builtins
-
-    from ..services import graph_service
-    from ..services.symbol_lookup import _load_records
-
-    symbols, files = flow_start_targets(question)
-    if not symbols:
-        return chunks
-    start_files = set(files)
-    # A file seen only through a low-ranked stitched chunk still needs its best code chunk for this question.
-    have = {c.file_path for c in chunks if c.chunk_type == "code" and "stitched" not in c.sources}
-    candidates: list[tuple[str, str, str]] = []   # (file, symbol, reason)
-
-    records = _load_records(repo_id)
+def _flow_candidates(
+    repo_id: str, symbols: list[str], start_files: set[str], records: list[dict],
+) -> list[tuple[str, str, str]]:
+    """(file, symbol, reason) for the files the start symbols flow into, best first."""
+    candidates: list[tuple[str, str, str]] = []
     # Base classes first: that is where the behaviour of what the symbol builds lives.
     for symbol in symbols:
         for path, base in _base_class_files(symbol, start_files, records):
             candidates.append((path, symbol, f"base class {base}"))
     for symbol in symbols:
-        counts: dict[str, int] = {}
+        counts: dict[str, int] = {}   # file -> number of calls into it
         for edge in graph_service.callees(repo_id, symbol):
             callee, path = edge.get("callee_sym") or "", edge.get("callee_file")
             if not path or hasattr(builtins, callee):   # unresolved or a builtin (list, len, ...)
                 continue
-            if start_files and any(path.endswith(f) for f in start_files):
+            if any(path.endswith(f) for f in start_files):
                 continue
             counts[path] = counts.get(path, 0) + 1
-        for path, _ in sorted(counts.items(), key=lambda kv: -kv[1]):
+        for path, _ in sorted(counts.items(), key=lambda item: -item[1]):
             candidates.append((path, symbol, "callee"))
+    return candidates
+
+
+def _best_chunks(
+    repo_id: str, question: str, candidates: list[tuple[str, str, str]], chunks: list[RetrievedChunk],
+) -> list[RetrievedChunk]:
+    """The best code chunk of each candidate file that `chunks` does not cover yet."""
+    # A file seen only through a low-ranked stitched chunk still needs its best code chunk.
+    have: set[str] = set()
+    for c in chunks:
+        if c.chunk_type == "code" and "stitched" not in c.sources:
+            have.add(c.file_path)
 
     added: list[RetrievedChunk] = []
-    query_vec = None
+    query_vec = None   # embedded only when a file has to be searched
     for path, symbol, reason in candidates:
         if len(added) >= _FLOW_EXPANSION_MAX_FILES:
             break
@@ -126,33 +137,69 @@ def expand_flow_start(
         added.append(chunk)
         have.add(path)
         logger.debug("Call graph expansion added %s for symbol %s (%s)", path, symbol, reason)
+    return added
 
-    # Rank the added files right after the best code chunk already retrieved
-    code_scores = [c.score for c in chunks if c.chunk_type == "code"]
-    anchor = max(code_scores or [c.score for c in chunks] or [1.0])
-    for i, chunk in enumerate(added, start=1):
-        chunk.score = anchor - 1e-3 * i
 
-    # The named start symbol itself goes first: its first window (signature,
-    # docstring) and last window (the return, where control is handed on).
+def _rank_start_symbols(
+    symbols: list[str], start_files: set[str], records: list[dict],
+    chunks: list[RetrievedChunk], anchor: float,
+) -> list[RetrievedChunk]:
+    """Score the start symbols' own chunks above `anchor`; return those not in `chunks`.
+
+    Each symbol gets its first window (signature, docstring) and its last one
+    (the return, where control is handed on).
+    """
     picks: list[dict] = []
     for symbol in symbols:
-        recs = sorted(
-            (r for r in records
-             if r.get("symbol", "").split(":", 1)[0] == symbol and r.get("id")
-             and (not start_files or any(r.get("file_path", "").endswith(f) for f in start_files))),
-            key=lambda r: (r.get("file_path", ""), r.get("start_line", 0)),
-        )
-        picks += recs[:1] + (recs[-1:] if len(recs) > 1 else [])
-    by_id = {c.id: c for c in chunks}
+        windows: list[dict] = []
+        for r in records:
+            if r.get("id") and _defines_start(r, symbol, start_files):
+                windows.append(r)
+        windows.sort(key=lambda r: (r.get("file_path", ""), r.get("start_line", 0)))
+        if windows:
+            picks.append(windows[0])
+        if len(windows) > 1:
+            picks.append(windows[-1])
+
+    by_id: dict[str, RetrievedChunk] = {}
+    for c in chunks:
+        by_id[c.id] = c
     start_chunks: list[RetrievedChunk] = []
-    for j, rec in enumerate(picks):
-        score = anchor + 1e-3 * (len(picks) - j)
+    labels: list[str] = []
+    for i, rec in enumerate(picks):
+        score = anchor + 1e-3 * (len(picks) - i)
         if rec["id"] in by_id:
             by_id[rec["id"]].score = score
         else:
             start_chunks.append(RetrievedChunk.from_record(rec, score=score, source="flowstart"))
-    if picks:
-        logger.debug("Flow start symbol chunks ranked first: %s",
-                     [f"{r['file_path']}:{r.get('start_line')}" for r in picks])
+        labels.append(f"{rec['file_path']}:{rec.get('start_line')}")
+    if labels:
+        logger.debug("Flow start symbol chunks ranked first: %s", labels)
+    return start_chunks
+
+
+def expand_flow_start(
+    repo_id: str, question: str, chunks: list[RetrievedChunk],
+) -> list[RetrievedChunk]:
+    """Add the best code chunk from up to 5 files the named start symbol flows into."""
+    symbols, files = flow_start_targets(question)
+    if not symbols:
+        return chunks
+    start_files = set(files)
+    records = symbol_lookup._load_records(repo_id)
+    candidates = _flow_candidates(repo_id, symbols, start_files, records)
+    added = _best_chunks(repo_id, question, candidates, chunks)
+
+    # Rank the added files right after the best code chunk already retrieved.
+    all_scores: list[float] = []
+    code_scores: list[float] = []
+    for c in chunks:
+        all_scores.append(c.score)
+        if c.chunk_type == "code":
+            code_scores.append(c.score)
+    anchor = max(code_scores or all_scores or [1.0])
+    for i, chunk in enumerate(added, start=1):
+        chunk.score = anchor - 1e-3 * i
+
+    start_chunks = _rank_start_symbols(symbols, start_files, records, chunks, anchor)
     return start_chunks + chunks + added

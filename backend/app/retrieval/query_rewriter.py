@@ -32,10 +32,9 @@ def standalone_question(question: str, history: list[dict] | None) -> str:
         return question
     previous = next((t["content"] for t in reversed(history) if t.get("role") == "user"), "")
     fallback = f"{previous} {question}".strip()
-    lines = [
-        f"{t['role']}: {t['content'][:_HISTORY_ANSWER_CHARS]}"
-        for t in history[-4:]
-    ]
+    lines = []
+    for t in history[-4:]:
+        lines.append(f"{t['role']}: {t['content'][:_HISTORY_ANSWER_CHARS]}")
     try:
         from ..llm.groq_client import helper_chat
 
@@ -93,7 +92,11 @@ def decompose(question: str) -> list[str]:
         )
         start, end = text.find("{"), text.rfind("}")
         queries = json.loads(text[start:end + 1]).get("queries", []) if start >= 0 else []
-        queries = [q.strip() for q in queries if isinstance(q, str) and 2 <= len(q.strip()) <= 200]
+        cleaned = []
+        for q in queries:
+            if isinstance(q, str) and 2 <= len(q.strip()) <= 200:
+                cleaned.append(q.strip())
+        queries = cleaned
         queries = list(dict.fromkeys(queries))[:_DECOMPOSE_MAX]
         if len(queries) >= 2:
             logger.info("Question split into %d searches: %s", len(queries), queries)

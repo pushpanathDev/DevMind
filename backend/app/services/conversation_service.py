@@ -149,7 +149,7 @@ def get_history(conv_id: str, last_n_pairs: int = 3) -> list[dict]:
             .all()
         )
         # Reverse so oldest is first (chronological for the LLM)
-        return [
-            {"role": m.role, "content": m.content[:600]}
-            for m in reversed(rows)
-        ]
+        history = []
+        for m in reversed(rows):
+            history.append({"role": m.role, "content": m.content[:600]})
+        return history

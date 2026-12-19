@@ -36,12 +36,17 @@ def main() -> None:
         t0 = time.monotonic()
         chunks = query_service.retrieve(repo_id, question, final_k=TOP_K)[:TOP_K]
         ms = int((time.monotonic() - t0) * 1000)
-        files = [c.file_path for c in chunks]
+        files = []
+        for c in chunks:
+            files.append(c.file_path)
         rank = next((r for r, f in enumerate(files, start=1) if f == expected_file), None)
+        top6 = []
+        for c in chunks:
+            top6.append(f"{c.file_path}:{c.symbol}")
         results.append({
             "n": i, "id": item["id"], "question": question, "expected_file": expected_file, "symbol": symbol,
             "hit": rank is not None, "rank": rank, "retrieval_ms": ms,
-            "top6": [f"{c.file_path}:{c.symbol}" for c in chunks],
+            "top6": top6,
         })
         print(f"{i:2d} {'HIT ' if rank else 'MISS'} rank={rank} {ms}ms  {expected_file}", flush=True)
 

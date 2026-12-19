@@ -49,20 +49,28 @@ def _prioritize_chunk_types(
     For overview questions, docs rank with code.
     """
     # Supporting chunks (callees from other files, constants) are always kept, last.
-    stitched = [chunk for chunk in chunks if {"stitched", "constant"} & set(chunk.sources)]
-    pinned = [chunk for chunk in chunks if {"overview", "symbol"} & set(chunk.sources)]
-    mandatory = pinned + [
-        chunk
-        for chunk in chunks
-        if "graph" in chunk.sources and "stitched" not in chunk.sources and chunk not in pinned
-    ]
+    stitched = []
+    pinned = []
+    for chunk in chunks:
+        if {"stitched", "constant"} & set(chunk.sources):
+            stitched.append(chunk)
+        if {"overview", "symbol"} & set(chunk.sources):
+            pinned.append(chunk)
+    mandatory = list(pinned)
+    for chunk in chunks:
+        if "graph" in chunk.sources and "stitched" not in chunk.sources and chunk not in pinned:
+            mandatory.append(chunk)
     priorities = _CHUNK_TYPE_PRIORITY.copy()
     if backend_intent:
         priorities.update({"frontend": 6, "test": 7, "documentation": 8, "generated": 9})
     if overview:
         priorities.update({"documentation": 0, "generated": 0})
+    rest = []
+    for chunk in chunks:
+        if chunk not in mandatory and chunk not in stitched:
+            rest.append(chunk)
     ranked = sorted(
-        [chunk for chunk in chunks if chunk not in mandatory and chunk not in stitched],
+        rest,
         key=lambda chunk: (
             priorities.get(chunk.chunk_type, 4),
             demote_peripheral and hybrid.is_peripheral(chunk.file_path),
@@ -161,11 +169,14 @@ def _per_part_retrieve(repo_id: str, question: str, parts: list[str], final_k: i
     # reranked once, against the whole question, after the loop below.
     # Each search keeps its own timings; they are added up below, so the sum
     # of a stage can be longer than the wall time (two searches run at once).
-    part_timings = [{} for p in parts]
+    part_timings = []
+    for p in parts:
+        part_timings.append({})
     with ThreadPoolExecutor(max_workers=_PART_SEARCH_WORKERS) as pool:
-        futures = [pool.submit(hybrid.retrieve, repo_id, p, max(per_part, _PART_HITS),
-                               timings=t, rerank=False)
-                   for p, t in zip(parts, part_timings)]
+        futures = []
+        for p, pt in zip(parts, part_timings):
+            futures.append(pool.submit(hybrid.retrieve, repo_id, p, max(per_part, _PART_HITS),
+                                       timings=pt, rerank=False))
         ranked: list[list[RetrievedChunk]] = []
         for p, f in zip(parts, futures):
             try:
@@ -176,7 +187,10 @@ def _per_part_retrieve(repo_id: str, question: str, parts: list[str], final_k: i
     for t in part_timings:
         for stage, secs in t.items():
             timings[stage] = timings.get(stage, 0.0) + secs
-    ranked = [hits[:per_part] for hits in ranked]
+    trimmed = []
+    for hits in ranked:
+        trimmed.append(hits[:per_part])
+    ranked = trimmed
     out: list[RetrievedChunk] = []
     seen: set[str] = set()
     for rank in range(per_part):
@@ -217,13 +231,15 @@ def _multi_query_retrieve(repo_id: str, queries: list[str], final_k: int,
     timings["embed"] = timings.get("embed", 0.0) + time.perf_counter() - t
     # Each query keeps its own timings; they are added up below, so the sum of
     # a stage can be longer than the wall time (the queries run at once).
-    query_timings = [{} for q in queries]
+    query_timings = []
+    for q in queries:
+        query_timings.append({})
     with ThreadPoolExecutor(max_workers=len(queries)) as pool:
-        future_to_q = {
-            pool.submit(hybrid.retrieve, repo_id, q, final_k * 2,
-                        timings=t, rerank=False): q
-            for q, t in zip(queries, query_timings)
-        }
+        future_to_q = {}
+        for q, qt in zip(queries, query_timings):
+            future = pool.submit(hybrid.retrieve, repo_id, q, final_k * 2,
+                                 timings=qt, rerank=False)
+            future_to_q[future] = q
         for future in as_completed(future_to_q):
             q = future_to_q[future]
             try:

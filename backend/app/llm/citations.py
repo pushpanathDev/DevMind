@@ -96,7 +96,10 @@ def fix_citations(text: str, sources: list[list[Source]]) -> str:
         candidates = lookup(m.group(2))
         return f"{m.group(1)}{_cite(candidates)}" if candidates else ""
 
-    flat = [s for group in sources for s in group]
+    flat = []
+    for group in sources:
+        for s in group:
+            flat.append(s)
 
     def symbol_cite(m: re.Match) -> str:
         # [StateGraph.compile:1177-1236] -> the source file with those lines.
