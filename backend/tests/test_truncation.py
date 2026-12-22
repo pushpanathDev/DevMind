@@ -34,11 +34,11 @@ def _fake_pool(chunks):
         return _Stream(chunks)
 
     entry = SimpleNamespace(
-        api_key="k", is_available=lambda: True,
+        api_key="k", is_available=lambda model: True,
         _async=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
     )
-    return SimpleNamespace(best_entry=lambda: entry, __len__=lambda self=None: 1,
-                           mark_limited=lambda *a: None, available_count=lambda: 1)
+    return SimpleNamespace(best_entry=lambda model: entry, __len__=lambda self=None: 1,
+                           mark_limited=lambda *a: None)
 
 
 class _OneKeyPool:

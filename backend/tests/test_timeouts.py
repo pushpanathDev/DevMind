@@ -2,6 +2,7 @@
 
 import io
 import json
+from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
@@ -55,10 +56,20 @@ def test_embed_queries_sends_only_uncached_texts_in_one_request(monkeypatch):
 def test_sync_pool_call_fails_fast_when_all_keys_cool_for_long(monkeypatch):
     pool = groq_client.GroqKeyPool(["k1", "k2"])
     for key in ("k1", "k2"):
-        pool.mark_limited(key, 1_000)
+        pool.mark_limited("m", key, 1_000)
     monkeypatch.setattr(groq_client, "get_pool", lambda: pool)
     monkeypatch.setattr(groq_client.time, "sleep", lambda s: pytest.fail(f"slept {s:.0f}s"))
+    settings = SimpleNamespace(groq_model="m", groq_temperature=0)
     with pytest.raises(groq_client.PoolExhaustedError):
-        groq_client._sync_pool_call(object(), [{"role": "user", "content": "hi"}], 10)
+        groq_client._sync_pool_call(settings, [{"role": "user", "content": "hi"}], 10)
 
 
+def test_a_rate_limit_counts_for_one_model_only():
+    pool = groq_client.GroqKeyPool(["k1", "k2"])
+    pool.mark_limited("big", "k1", 1_000)
+    assert (pool.available_count("big"), pool.available_count("small")) == (1, 2)
+    assert pool.best_entry("big").api_key == pool.best_entry("big").api_key == "k2"
+    assert {pool.best_entry("small").api_key, pool.best_entry("small").api_key} == {"k1", "k2"}
+    pool.mark_limited("big", "k2", 500)
+    assert 499 < pool.soonest_wait("big") <= 500 and pool.soonest_wait("small") == 0
+    assert pool.best_entry("big").api_key == "k2"       # the one ready soonest

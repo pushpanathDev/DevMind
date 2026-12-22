@@ -7,10 +7,15 @@ import re
 from ..retrieval import chunk_store, hybrid
 from ..services import graph_service, symbol_lookup
 
-MAX_CHARS = 6000
+MAX_CHARS = 5000
 MAX_LINES = 80
-MAX_GREP = 8
 MAX_LINE_CHARS = 200
+MAX_EXACT = 8         # exact matches listed by search
+MAX_SIMILAR = 3       # chunks by meaning listed by search
+SIMILAR_LINES = 8     # lines shown of each of them
+
+# Exact matches in source code come first, then the other kinds in this order.
+KIND_ORDER = {"config": 1, "documentation": 2, "test": 3}
 
 # The chunker writes this line where an inner definition has its own chunk.
 _PLACEHOLDER_RE = re.compile(r"^\s*\.\.\. \[lines \d+-(\d+): .*, indexed separately\]$")
@@ -26,11 +31,8 @@ def _cap(text: str, hint: str) -> str:
     return text[:cut] + "\n[output cut: " + hint + "]"
 
 
-def _snippet(path: str, start: int, end: int, code: str, label: str = "") -> str:
-    head = f"{path}:{start}-{end}"
-    if label:
-        head += "  " + label
-    return head + "\n" + code.rstrip()
+def _snippet(path: str, start: int, end: int, code: str, label: str) -> str:
+    return f"{path}:{start}-{end}  {label}\n{code.rstrip()}"
 
 
 def _bare(symbol: str) -> str:
@@ -74,15 +76,37 @@ def _file_lines(records: list[dict], path: str) -> dict[int, str]:
 
 # ─── Tools ─────────────────────────────────────────────────────────────────────
 
-def search_code(repo_id: str, query: str) -> str:
-    """Top 4 chunks for a natural-language query, from the normal search without reranking."""
-    chunks = hybrid.retrieve(repo_id, query, final_k=4, rerank=False)
-    if not chunks:
-        return f"No code found for: {query}"
-    blocks = []
-    for c in chunks:
-        blocks.append(_snippet(c.file_path, c.start_line, c.end_line, c.code, c.symbol))
-    return _cap("\n\n".join(blocks), "use a more specific query")
+def _rank(rec: dict) -> int:
+    if "tests" in rec["file_path"].split("/"):
+        return KIND_ORDER["test"]
+    return KIND_ORDER.get(rec["chunk_type"], 0)
+
+
+def search(repo_id: str, query: str) -> str:
+    """Lines that contain the query text exactly, then the chunks closest to it in meaning."""
+    if not query:
+        return "Give the text to search for."
+    matches = []
+    seen = set()
+    for rec in sorted(chunk_store.load_records(repo_id), key=_rank):
+        for number, line in chunk_lines(rec):
+            key = (rec["file_path"], number)
+            if query in line and key not in seen:   # overlapping chunks repeat lines
+                seen.add(key)
+                matches.append(f"{rec['file_path']}:{number}  {line.strip()[:MAX_LINE_CHARS]}")
+
+    out = [f"EXACT MATCHES: {len(matches)}"]
+    out += matches[:MAX_EXACT]
+    if len(matches) > MAX_EXACT:
+        out.append(f"{len(matches) - MAX_EXACT} more matches not shown")
+
+    out.append("\nCLOSEST BY MEANING:")
+    for c in hybrid.retrieve(repo_id, query, final_k=MAX_SIMILAR, rerank=False):
+        lines = []
+        for line in c.code.split("\n")[:SIMILAR_LINES]:
+            lines.append(line[:MAX_LINE_CHARS])
+        out.append(_snippet(c.file_path, c.start_line, c.end_line, "\n".join(lines), c.symbol))
+    return _cap("\n".join(out), "use a more specific query")
 
 
 def find_symbol(repo_id: str, name: str) -> str:
@@ -157,26 +181,6 @@ def callees_of(repo_id: str, name: str) -> str:
     if unresolved:
         out.append("not resolved (external or builtin): " + ", ".join(unresolved))
     return _cap("\n".join(out), "use a qualified name such as Class.method")
-
-
-def grep_exact(repo_id: str, text: str) -> str:
-    """Literal, case-sensitive search over every chunk; up to 8 matches."""
-    if not text:
-        return "Give the text to search for."
-    matches = []
-    seen = set()
-    for rec in chunk_store.load_records(repo_id):
-        for number, line in chunk_lines(rec):
-            key = (rec["file_path"], number)
-            if text in line and key not in seen:   # overlapping chunks repeat lines
-                seen.add(key)
-                matches.append(f"{rec['file_path']}:{number}  {line.strip()[:MAX_LINE_CHARS]}")
-    if not matches:
-        return f"No match for {text!r} in the indexed code."
-    out = matches[:MAX_GREP]
-    if len(matches) > MAX_GREP:
-        out.append(f"{len(matches) - MAX_GREP} more matches not shown")
-    return _cap("\n".join(out), "search for a longer text")
 
 
 def read_lines(repo_id: str, path: str, line_start: int, line_end: int) -> str:

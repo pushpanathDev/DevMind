@@ -5,9 +5,10 @@ from types import SimpleNamespace
 import groq
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage
 
 from app.agent import graph, tools
+from app.config import get_settings
 from app.domain import RetrievedChunk
 from app.llm import groq_client
 from app.retrieval import chunk_store
@@ -16,17 +17,13 @@ APP = "src/app.py"
 UTIL = "src/util.py"
 
 
-def _code(symbol, count):
-    """count lines: the def line, then numbered lines."""
-    lines = [f"def {symbol}():"]
-    for n in range(1, count):
-        lines.append(f"    x{n} = {n}")
-    return "\n".join(lines)
-
-
 def _record(i, path, start, end, symbol):
+    """A stored function: the def line, then numbered lines."""
+    lines = [f"def {symbol}():"]
+    for n in range(1, end - start + 1):
+        lines.append(f"    x{n} = {n}")
     return {"id": str(i), "file_path": path, "start_line": start, "end_line": end, "symbol": symbol,
-            "kind": "function", "language": "python", "chunk_type": "code", "code": _code(symbol, end - start + 1)}
+            "kind": "function", "language": "python", "chunk_type": "code", "code": "\n".join(lines)}
 
 
 RECORDS = [
@@ -35,146 +32,288 @@ RECORDS = [
     _record(3, APP, 20, 25, "Box.size"),
     _record(4, UTIL, 20, 29, "clean"),
     _record(5, UTIL, 30, 39, "load"),
-    _record(6, UTIL, 40, 49, "save"),
-    _record(7, UTIL, 50, 59, "drop"),
+    _record(6, UTIL, 101, 400, "long"),      # line n holds "x{n - 101} = ..."
 ]
 
 
-class FakeModel:
-    """Returns the scripted replies in order (raises errors) and keeps what it was sent."""
-
-    def __init__(self, replies):
-        self.replies = list(replies)
-        self.received = []
-
-    def invoke(self, messages):
-        self.received.append(messages)
-        reply = self.replies.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
+def _initial(count):
+    chunks = []
+    for i in range(count):
+        chunks.append(RetrievedChunk.from_record(_record(100 + i, f"src/f{i}.py", 1, 5, f"f{i}"), source="dense"))
+    return chunks
 
 
-def _call(call_id, name, **args):
-    return AIMessage("", tool_calls=[{"id": call_id, "name": name, "args": args}])
+def _next(action, text="", path="", line_start=0, line_end=0, note=""):
+    """A planner reply."""
+    return {"note": note, "action": action, "text": text, "path": path,
+            "line_start": line_start, "line_end": line_end}
 
 
-def _api_error(kind, status, headers=None):
-    response = httpx.Response(status, headers=headers, request=httpx.Request("POST", "https://example.invalid"))
-    return kind("failed", response=response, body=None)
+DONE = _next("done")
 
 
-def _tool_texts(messages):
-    texts = []
-    for m in messages:
-        if isinstance(m, ToolMessage):
-            texts.append(m.content)
-    return texts
+def _picks(*numbers):
+    """A select reply."""
+    return {"numbers": list(numbers)}
 
 
-def _ids(chunks):
-    ids = []
+def _places(chunks):
+    places = []
     for c in chunks:
-        ids.append(c.id)
-    return ids
+        places.append(f"{c.file_path}:{c.start_line}-{c.end_line}")
+    return places
 
 
 @pytest.fixture
 def run(monkeypatch):
-    """run(replies) -> (result, model, queries that really reached grep_exact)."""
-    ran = []
+    """run(replies, initial) -> (result, model calls, queries that reached search).
 
-    def fake_grep(repo_id, text):
-        ran.append((repo_id, text))
-        return f"{UTIL}:20  {text}\nline two\nline three\nline four"
-
-    monkeypatch.setattr(tools, "grep_exact", fake_grep)
+    A reply is a dict, or a string: the reason why the model call failed.
+    """
     monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: RECORDS)
+    queries = []
 
-    def start(replies):
-        model = FakeModel(replies)
-        monkeypatch.setattr(graph, "make_planner", lambda bound: model)
-        initial = [RetrievedChunk.from_record(RECORDS[0], source="dense")]
-        return graph.run_agent("r", "Who cleans?", initial), model, ran
+    def fake_search(repo_id, query):
+        queries.append((repo_id, query))
+        return f"EXACT MATCHES: 1\n{UTIL}:22  {query}\n\nCLOSEST BY MEANING:\n{UTIL}:30-39  load\ndef load():"
+
+    monkeypatch.setattr(tools, "search", fake_search)
+
+    def start(replies, initial):
+        sent = []
+
+        def fake_model(system, user, response_format):
+            sent.append((system, user, response_format))
+            reply = replies[len(sent) - 1]
+            if isinstance(reply, str):
+                return None, reply
+            return reply, ""
+
+        monkeypatch.setattr(graph, "ask_model", fake_model)
+        return graph.run_agent("r", "Who cleans?", initial), sent, queries
 
     return start
 
 
-def test_planner_sees_the_retrieved_chunks_then_the_tool_result(run):
-    result, model, ran = run([_call("a", "grep_exact", text="x"), AIMessage("DONE")])
-    first, second = model.received
-    assert isinstance(first[0], SystemMessage)
-    assert "Who cleans?" in first[1].content and "src/app.py:1-9  run\ndef run():\n    x1 = 1" in first[1].content
-    assert second[:2] == first                      # same conversation, not a new prompt
-    assert second[2].tool_calls[0]["id"] == "a"
-    assert _tool_texts(second) == ["src/util.py:20  x\nline two\nline three\nline four"]
-    assert ran == [("r", "x")]                      # repo_id comes from the wrapper
+# ─── Loop ──────────────────────────────────────────────────────────────────────
 
-
-def test_stops_when_the_planner_answers_without_tools(run):
-    result, model, _ = run([AIMessage("DONE")])
-    assert (result.stopped, result.steps, len(model.received)) == ("done", [], 1)
-    assert _ids(result.contexts) == ["1"]
-
-
-def test_steps_are_reported(run):
-    result, _, _ = run([_call("a", "grep_exact", text="x"), AIMessage("DONE")])
+def test_the_second_planner_call_sees_the_first_result_and_the_note(run):
+    result, sent, queries = run([_next("search", "x", note="Need the cleaner."), DONE, _picks(1)], _initial(2))
+    system, first, response_format = sent[0]
+    assert (system, response_format) == (graph.PLANNER_PROMPT, graph.PLANNER_FORMAT)
+    assert "Who cleans?" in first and "STEP" not in first
+    assert "2. src/f1.py:1-5  f1\ndef f1():\n    x1 = 1\n    x2 = 2" in first
+    second = sent[1][1]
+    assert "YOUR LAST NOTE: Need the cleaner." in second
+    assert f'STEP 1: search {{"text": "x"}}\nEXACT MATCHES: 1\n{UTIL}:22  x' in second
+    assert (sent[2][0], sent[2][2]) == (graph.SELECT_PROMPT, graph.SELECT_FORMAT)
+    assert queries == [("r", "x")]
     step = result.steps[0]
-    assert step["tool"] == "grep_exact" and step["arguments"] == {"text": "x"}
-    assert step["result"] == "src/util.py:20  x" and step["seconds"] >= 0
+    assert (result.stopped, step["action"], step["arguments"]) == ("done", "search", {"text": "x"})
+    assert step["result"].startswith("EXACT MATCHES: 1")
 
 
-def test_stops_at_max_steps(run):
+@pytest.mark.parametrize("reply,arguments", [
+    (_next("search", "a"), ("a",)),
+    (_next("find_symbol", "b"), ("b",)),
+    (_next("callers_of", "c"), ("c",)),
+    (_next("callees_of", "d"), ("d",)),
+    (_next("read_lines", path=UTIL, line_start=3, line_end=9), (UTIL, 3, 9)),
+])
+def test_each_action_runs_its_tool(run, monkeypatch, reply, arguments):
+    calls = []
+    monkeypatch.setattr(tools, reply["action"], lambda *args: calls.append(args) or "nothing")
+    result, _, _ = run([reply, DONE, _picks()], _initial(1))
+    assert calls == [("r", *arguments)]
+    assert result.steps[0]["action"] == reply["action"]
+
+
+def test_no_step_returns_the_initial_chunks(run):
+    initial = _initial(9)
+    for reply, stopped in ((DONE, "done"), ("model_error", "model_error"), ("rate_limited", "rate_limited")):
+        result, sent, _ = run([reply], initial)
+        assert (result.stopped, result.steps, len(sent)) == (stopped, [], 1)
+        assert result.contexts == initial
+
+
+def test_one_repeat_goes_on_and_the_second_ends_the_run(run):
+    x, y = _next("search", "x"), _next("search", "y")
+    result, sent, queries = run([x, x, y, y, _picks(1)], _initial(1))
+    assert result.stopped == "no_progress"
+    assert queries == [("r", "x"), ("r", "y")]                  # a repeat is not run
+    assert len(result.steps) == 3
+    assert result.steps[1]["result"].startswith("Not run: this call was already made")
+    assert "Not run: this call was already made" in sent[2][1]
+    assert sent[4][0] == graph.SELECT_PROMPT
+
+
+def test_stops_at_max_steps_without_another_planner_call(run):
     replies = []
-    for i in range(graph.MAX_STEPS + 3):
-        replies.append(_call(f"c{i}", "grep_exact", text=f"t{i}"))
-    result, _, ran = run(replies)
+    for i in range(graph.MAX_STEPS):
+        replies.append(_next("search", f"t{i}"))
+    result, sent, queries = run(replies + [_picks(1)], _initial(1))
     assert result.stopped == "max_steps"
-    assert len(result.steps) == len(ran) == graph.MAX_STEPS
+    assert len(result.steps) == len(queries) == graph.MAX_STEPS
+    assert len(sent) == graph.MAX_STEPS + 1
 
 
-def test_stops_on_timeout_and_keeps_the_evidence(run, monkeypatch):
+def test_stops_on_timeout_and_still_selects(run, monkeypatch):
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(graph, "time", SimpleNamespace(monotonic=lambda: clock.now))
 
-    def slow_grep(repo_id, text):
+    def slow_lines(repo_id, path, line_start, line_end):
         clock.now += graph.AGENT_TIMEOUT_S
-        return f"{UTIL}:20  {text}"
+        return f"{UTIL}:30-39\n30: def load():"
 
-    monkeypatch.setattr(tools, "grep_exact", slow_grep)
-    result, _, _ = run([_call("a", "grep_exact", text="x"), _call("b", "grep_exact", text="y")])
-    assert result.stopped == "timeout"
-    assert len(result.steps) == 1
-    assert _ids(result.contexts) == ["1", "4"]
-
-
-def test_api_error_ends_the_run_and_keeps_the_evidence(run, caplog):
-    error = _api_error(groq.BadRequestError, 400)
-    result, _, _ = run([_call("a", "grep_exact", text="x"), error])
-    assert result.stopped == "model_error"
-    assert len(result.steps) == 1
-    assert _ids(result.contexts) == ["1", "4"]
-    assert "BadRequestError" in caplog.text and "failed" not in caplog.text
+    monkeypatch.setattr(tools, "read_lines", slow_lines)
+    result, _, _ = run([_next("read_lines", path=UTIL, line_start=30, line_end=39), _picks(2)], _initial(1))
+    assert (result.stopped, len(result.steps)) == ("timeout", 1)
+    assert _places(result.contexts) == [f"{UTIL}:30-39", "src/f0.py:1-5"]
 
 
-def test_no_ready_key_ends_the_run_and_keeps_the_evidence(run):
-    result, _, _ = run([_call("a", "grep_exact", text="x"), groq_client.PoolExhaustedError(30)])
-    assert result.stopped == "rate_limited"
-    assert len(result.steps) == 1
-    assert _ids(result.contexts) == ["1", "4"]
+@pytest.mark.parametrize("reason", ["rate_limited", "model_error"])
+def test_a_failed_planner_call_after_a_step_still_selects(run, reason):
+    result, sent, _ = run([_next("search", "x"), reason, _picks(2)], _initial(1))
+    assert (result.stopped, len(result.steps), len(sent)) == (reason, 1, 3)
+    assert _places(result.contexts) == [f"{UTIL}:30-39", "src/f0.py:1-5"]
 
 
-def test_other_errors_are_raised(run):
-    with pytest.raises(ValueError):
-        run([ValueError("bug")])
+def test_the_planner_text_shortens_all_but_the_last_two_results():
+    long = "\n".join(["x"] * 12)
+    steps = []
+    for i in range(4):
+        steps.append({"action": "search", "arguments": {"text": str(i)}, "result": long, "seconds": 0})
+    parts = graph._planner_text("q", "found", "", steps).split("STEP ")
+    short = "\n".join(["x"] * 10) + "\n[earlier result shortened]"
+    assert short in parts[1] and short in parts[2]
+    assert long in parts[3] and long in parts[4]
 
 
-# ─── Planner keys ──────────────────────────────────────────────────────────────
+# ─── Select ────────────────────────────────────────────────────────────────────
+
+def _select(run, reply, count=5):
+    """Run one search, then select with this reply. Entries: the initial chunks, load, the hit."""
+    return run([_next("search", "x"), DONE, reply], _initial(count))
+
+
+def test_picks_come_first_and_are_filled_up_to_eight(run):
+    result, sent, _ = _select(run, _picks(9, 5, 10), count=8)
+    listing = sent[2][1]
+    assert "9. src/util.py:30-39  load\ndef load():" in listing
+    assert "10. src/util.py:20-29  clean\nline 22: x2 = 2" in listing
+    assert _places(result.contexts) == [
+        f"{UTIL}:30-39", "src/f4.py:1-5", f"{UTIL}:20-29",                      # picked
+        "src/f0.py:1-5", "src/f1.py:1-5", "src/f2.py:1-5", "src/f3.py:1-5", "src/f5.py:1-5"]
+
+
+def test_invalid_and_repeated_numbers_are_ignored(run):
+    result, _, _ = _select(run, _picks(0, 99, -1, 6, 6), count=5)
+    assert _places(result.contexts) == [
+        f"{UTIL}:30-39", "src/f0.py:1-5", "src/f1.py:1-5", "src/f2.py:1-5", "src/f3.py:1-5", "src/f4.py:1-5"]
+
+
+def test_at_most_ten_entries_are_picked_and_none_is_dropped(run):
+    result, _, _ = _select(run, _picks(12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1), count=12)
+    assert len(result.contexts) == graph.MAX_PICKS
+    assert _places(result.contexts)[-1] == "src/f2.py:1-5"
+
+
+@pytest.mark.parametrize("reason", ["model_error", "rate_limited"])
+def test_a_failed_select_returns_the_initial_chunks(run, reason):
+    initial = _initial(9)
+    result, _, _ = run([_next("search", "x"), DONE, reason], initial)
+    assert (result.stopped, result.contexts) == (reason, initial)
+    result, _, _ = run([_next("search", "x"), "model_error", reason], initial)
+    assert (result.stopped, result.contexts) == (reason, initial)
+
+
+# ─── Candidates ────────────────────────────────────────────────────────────────
+
+def _found(monkeypatch, *results, initial=()):
+    """(places, previews) of the list for these (action, result) pairs."""
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: RECORDS)
+    steps = []
+    for action, text in results:
+        steps.append({"action": action, "result": text})
+    chunks = []
+    previews = []
+    for place in graph.find_places("r", initial, steps):
+        chunks.append(place.chunk)
+        previews.append(place.preview)
+    return _places(chunks), previews
+
+
+def test_candidates_come_from_every_result_format(monkeypatch):
+    # A single line takes the smallest chunk around it: Box.size, not Box.
+    assert _found(monkeypatch, ("search", f"{APP}:21  x"))[0] == [f"{APP}:20-25"]
+    assert _found(monkeypatch, ("find_symbol", f"{APP}:10-60  Box\ndef Box():"))[0] == [f"{APP}:10-60"]
+    assert _found(monkeypatch, ("read_lines", f"{UTIL}:25-35\n25: a"))[0] == [f"{UTIL}:20-29", f"{UTIL}:30-39"]
+    assert _found(monkeypatch, ("callers_of", "x was not found in the index."))[0] == []
+    # The definition of a callee is kept whole.
+    assert _found(monkeypatch, ("callees_of", f"long  {UTIL}:101\nnot resolved (external or builtin): add")) == (
+        [f"{UTIL}:101-400"], ["def long():\n    x1 = 1\n    x2 = 2"])
+
+
+def test_a_single_line_hit_is_cut_around_the_line(monkeypatch):
+    chunk, hit = graph._cut(RECORDS[5], 250)
+    lines = chunk.code.split("\n")
+    assert (chunk.start_line, chunk.end_line, len(lines), hit) == (240, 260, 21, "x149 = 149")
+    assert (lines[0], lines[10], lines[20]) == ("    x139 = 139", "    x149 = 149", "    x159 = 159")
+    first, _ = graph._cut(RECORDS[5], 103)          # never outside the stored chunk
+    assert (first.start_line, first.end_line) == (101, 113)
+    assert _found(monkeypatch, ("callers_of", f"{UTIL}:250  long  x")) == ([f"{UTIL}:240-260"], ["line 250: x149 = 149"])
+
+
+def test_a_cut_marks_an_inner_definition_stored_elsewhere():
+    outer = dict(RECORDS[5], start_line=1, end_line=52, code=(
+        "def outer():\n    ... [lines 2-3: inner, indexed separately]\n    inner()\n    return 2"))
+    chunk, hit = graph._cut(outer, 4)
+    assert (chunk.start_line, chunk.end_line, hit) == (1, 5, "inner()")
+    assert chunk.code == "def outer():\n...\n    inner()\n    return 2"
+
+
+def test_a_hit_inside_a_listed_chunk_marks_that_chunk(monkeypatch):
+    clean = RetrievedChunk.from_record(RECORDS[3])
+    text = f"{UTIL}:22  a\n{UTIL}:25  b\n{UTIL}:22  a"
+    assert _found(monkeypatch, ("search", text), initial=[clean]) == (
+        [f"{UTIL}:20-29"], ["def clean():\n    x1 = 1\n    x2 = 2\nline 22: x2 = 2\nline 25: x5 = 5"])
+    # The same when the chunk is found after the hit.
+    later = _found(monkeypatch, ("search", f"{UTIL}:22  a"), ("find_symbol", f"{UTIL}:20-29  clean"))
+    assert later == ([f"{UTIL}:20-29"], ["def clean():\n    x1 = 1\n    x2 = 2\nline 22: x2 = 2"])
+    # A chunk over 80 lines gets a separate cut; a second hit in that cut is marked on it.
+    long = RetrievedChunk.from_record(RECORDS[5])
+    text = f"{UTIL}:150  a\n{UTIL}:152  b"
+    places, previews = _found(monkeypatch, ("search", text), initial=[long])
+    assert places == [f"{UTIL}:101-400", f"{UTIL}:140-160"]
+    assert previews[1] == "line 150: x49 = 49\nline 152: x51 = 51"
+
+
+def test_a_hit_in_an_inner_definition_is_not_marked_on_the_outer_chunk(monkeypatch):
+    # The outer chunk covers the lines but only names the inner definition.
+    outer = dict(RECORDS[1], code="def Box():\n    ... [lines 20-25: size, indexed separately]\n    return 1")
+    places, _ = _found(monkeypatch, ("search", f"{APP}:21  x"), initial=[RetrievedChunk.from_record(outer)])
+    assert places == [f"{APP}:10-60", f"{APP}:20-25"]
+
+
+def test_the_list_has_no_duplicates_and_a_limit(monkeypatch):
+    load = f"{UTIL}:30-39  load"
+    assert _found(monkeypatch, ("search", load), ("find_symbol", load))[0] == [f"{UTIL}:30-39"]
+    assert len(_found(monkeypatch, initial=_initial(70))[0]) == graph.MAX_CANDIDATES
+
+
+# ─── Model call ────────────────────────────────────────────────────────────────
+
+def _api_error(kind, status):
+    response = httpx.Response(status, headers={"retry-after": "100"},
+                              request=httpx.Request("POST", "https://example.invalid"))
+    body = {"error": {"message": "m" * 250, "code": "json_validate_failed"}}
+    return kind("raw detail", response=response, body=body)
+
 
 @pytest.fixture
-def planner(monkeypatch):
-    """planner(limited keys) -> (planner, pool, keys used); the pool has k1 and k2."""
-    def start(limited):
+def model(monkeypatch):
+    """model(errors) -> (pool with k1 and k2, keys used); errors maps a key to what it raises."""
+    def start(errors):
         pool = groq_client.GroqKeyPool(["k1", "k2"])
         used = []
 
@@ -182,245 +321,78 @@ def planner(monkeypatch):
             def __init__(self, api_key, **kwargs):
                 self.key = api_key
 
-            def bind_tools(self, bound):
+            def bind(self, response_format):
+                assert response_format == graph.SELECT_FORMAT
                 return self
 
             def invoke(self, messages):
                 used.append(self.key)
-                if self.key in limited:
-                    raise _api_error(groq.RateLimitError, 429, {"retry-after": "100"})
-                return AIMessage("DONE")
+                if self.key in errors:
+                    raise errors[self.key]
+                return AIMessage('{"numbers": [2, 1]}')
 
         monkeypatch.setattr(graph, "get_pool", lambda: pool)
         monkeypatch.setattr(graph, "ChatGroq", FakeGroq)
         monkeypatch.setattr(groq_client.time, "sleep", lambda s: pytest.fail("slept"))
-        return graph.make_planner([]), pool, used
+        return pool, used
 
     return start
 
 
-def test_a_429_moves_to_the_next_key(planner):
-    model, pool, used = planner(["k1"])
-    assert model.invoke([HumanMessage("q")]).content == "DONE"
-    assert used == ["k1", "k2"]
-    assert pool.available_count() == 1
-    model.invoke([HumanMessage("q")])
+def _ask():
+    return graph.ask_model("system", "user", graph.SELECT_FORMAT)
+
+
+REPLY = ({"numbers": [2, 1]}, "")
+
+
+def test_a_429_moves_to_the_next_key(model):
+    pool, used = model({"k1": _api_error(groq.RateLimitError, 429)})
+    assert _ask() == REPLY
+    settings = get_settings()
+    assert (used, pool.available_count(settings.groq_agent_model)) == (["k1", "k2"], 1)
+    assert pool.available_count("another model") == 2
+    _ask()
     assert used == ["k1", "k2", "k2"]               # the limited key is skipped
 
 
-def test_no_ready_key_raises_pool_exhausted(planner):
-    model, _, used = planner(["k1", "k2"])
-    for _ in range(2):
-        with pytest.raises(groq_client.PoolExhaustedError):
-            model.invoke([HumanMessage("q")])
+def test_no_ready_key_gives_rate_limited(model):
+    limited = _api_error(groq.RateLimitError, 429)
+    _, used = model({"k1": limited, "k2": limited})
+    assert _ask() == (None, "rate_limited")
+    assert _ask() == (None, "rate_limited")
     assert used == ["k1", "k2"]                     # each key once, then none
 
 
-def test_every_tool_argument_is_described():
-    for tool in graph.make_tools("r"):
-        for name, field in tool.args.items():
-            assert field["description"], f"{tool.name}.{name}"
-        if tool.name == "read_lines":
-            assert list(tool.args) == ["path", "line_start", "line_end"]
+def test_a_rejected_reply_is_logged_and_asked_again_with_the_next_key(model, caplog):
+    broken = _api_error(groq.BadRequestError, 400)
+    _, used = model({"k1": broken})
+    assert _ask() == REPLY
+    assert used == ["k1", "k2"]
+    assert "json_validate_failed | " + "m" * 200 in caplog.text and "m" * 201 not in caplog.text
+    _, used = model({"k1": broken, "k2": broken})
+    assert _ask() == (None, "model_error")
+    assert used == ["k1", "k2"]                     # each key once, then none
 
 
-def test_repeated_call_is_not_run_again(run):
-    result, model, ran = run([
-        _call("a", "grep_exact", text="x"), _call("b", "grep_exact", text="x"), AIMessage("DONE"),
-    ])
-    assert len(ran) == 1
-    assert _tool_texts(model.received[2])[1] == graph.REPEATED
-    assert result.steps[1]["result"] == graph.REPEATED
+def test_an_api_error_gives_model_error_and_logs_only_its_type(model, caplog):
+    _, used = model({"k1": _api_error(groq.InternalServerError, 500)})
+    assert _ask() == (None, "model_error")
+    assert used == ["k1"]
+    assert "InternalServerError" in caplog.text and "raw detail" not in caplog.text
 
 
-def test_repeated_call_in_the_same_reply_runs_once(run):
-    both = AIMessage("", tool_calls=[
-        {"id": "a", "name": "grep_exact", "args": {"text": "x"}},
-        {"id": "b", "name": "grep_exact", "args": {"text": "x"}},
-    ])
-    result, _, ran = run([both, AIMessage("DONE")])
-    assert len(ran) == 1
-    assert result.steps[1]["result"] == graph.REPEATED
+def test_other_errors_are_raised(model):
+    model({"k1": ValueError("bug")})
+    with pytest.raises(ValueError):
+        _ask()
 
 
-def test_trim_shortens_all_but_the_last_two_results():
-    long = "1\n2\n3\n4\n5"
-    messages = [SystemMessage("s"), HumanMessage("q")]
-    for i in range(4):
-        messages.append(_call(f"c{i}", "grep_exact", text=str(i)))
-        messages.append(ToolMessage(long, tool_call_id=f"c{i}", name="grep_exact"))
-    out = graph.trim(messages)
-    short = "1\n2\n3\n[earlier result shortened]"
-    assert _tool_texts(out) == [short, short, long, long]
-    assert len(out) == len(messages) and out[:3] == messages[:3]
-    assert _tool_texts(messages) == [long] * 4      # the state is unchanged
-
-
-def test_trim_does_not_count_repeated_calls():
-    long = "1\n2\n3\n4\n5"
-    messages = []
-    for i, text in enumerate([long, long, long, graph.REPEATED, graph.REPEATED]):
-        messages.append(ToolMessage(text, tool_call_id=str(i), name="grep_exact"))
-    short = "1\n2\n3\n[earlier result shortened]"
-    assert _tool_texts(graph.trim(messages)) == [short, long, long, graph.REPEATED, graph.REPEATED]
-
-
-# ─── Evidence ──────────────────────────────────────────────────────────────────
-
-def _evidence(monkeypatch, initial, *results):
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: RECORDS)
-    messages = []
-    for i, (name, text) in enumerate(results):
-        messages.append(ToolMessage(text, tool_call_id=str(i), name=name))
-    return _ids(graph.collect_evidence("r", initial, messages))
-
-
-def test_evidence_follows_the_initial_chunks_without_duplicates(monkeypatch):
-    initial = [RetrievedChunk.from_record(RECORDS[3]), RetrievedChunk.from_record(RECORDS[0])]
-    ids = _evidence(monkeypatch, initial,
-                    ("callers_of", f"{UTIL}:22  clean  x()\n{UTIL}:33  load  x()"),
-                    ("find_symbol", f"{UTIL}:30-39  load\ndef load():"))
-    assert ids == ["4", "1", "5"]
-
-
-def test_evidence_reads_every_result_format(monkeypatch):
-    # A single line takes the smallest chunk around it: Box.size, not Box.
-    assert _evidence(monkeypatch, [], ("grep_exact", f"{APP}:21  x = 1")) == ["3"]
-    assert _evidence(monkeypatch, [], ("search_code", f"{APP}:10-60  Box\nclass Box:")) == ["2"]
-    assert _evidence(monkeypatch, [], ("read_lines", f"{UTIL}:25-35\n25: a\n26: b")) == ["4", "5"]
-    assert _evidence(monkeypatch, [], ("callees_of", f"load  {UTIL}:30\nnot resolved (external or builtin): add")) == ["5"]
-    assert _evidence(monkeypatch, [], ("find_symbol", "x was not found in the index.")) == []
-
-
-def test_evidence_is_limited_per_call(monkeypatch):
-    records = []
-    hits = []
-    chunks = []
-    for i in range(8):
-        records.append(_record(i, f"src/m{i}.py", 1, 5, "m"))
-        hits.append(f"src/m{i}.py:2  x")
-        chunks.append(f"src/m{i}.py:1-5  m")
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
-    for name, lines, count in (("grep_exact", hits, 6), ("callers_of", hits, 6), ("find_symbol", chunks, 3)):
-        result = ToolMessage("\n".join(lines), tool_call_id="a", name=name)
-        assert len(graph.collect_evidence("r", [], [result])) == count
-
-
-def _cap(monkeypatch, chars):
-    settings = SimpleNamespace(max_chunk_chars=1200, max_context_chars=chars)
-    monkeypatch.setattr(graph, "get_settings", lambda: settings)
-
-
-def test_evidence_stops_at_the_prompt_size_cap(monkeypatch):
-    _cap(monkeypatch, 500)
-    lines = f"{UTIL}:20  a\n{UTIL}:30  b\n{UTIL}:40  c"
-    ids = _evidence(monkeypatch, [], ("grep_exact", lines))
-    assert 0 < len(ids) < 3
-
-
-def _initial(count):
-    chunks = []
-    for i in range(count):
-        chunks.append(RetrievedChunk.from_record(_record(100 + i, f"src/f{i}.py", 1, 30, f"f{i}"), source="dense"))
-    return chunks
-
-
-def test_evidence_comes_after_five_chunks_when_the_initial_ones_fill_the_cap(monkeypatch):
-    initial = _initial(12)
-    _cap(monkeypatch, 4400)
-    assert len(graph.shown_chunks(initial)) < 12    # already too much without evidence
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: RECORDS)
-    result = ToolMessage(f"{UTIL}:22  x", tool_call_id="a", name="grep_exact")
-    contexts = graph.collect_evidence("r", initial, [result])
-    ids = _ids(contexts)
-    assert ids[:6] == ["100", "101", "102", "103", "104", "4"]
-    assert ids[6:] == ["105", "106", "107", "108", "109", "110", "111"][:len(ids) - 6]
-    assert 6 < len(ids) < 13
-    assert len(graph.shown_chunks(contexts)) == len(contexts)
-
-
-def test_a_chunk_that_does_not_fit_is_skipped_and_the_next_is_tried(monkeypatch):
-    big = _record(50, "src/big.py", 1, 9, "big")
-    big["code"] = big["code"].replace("= ", "= " + "y" * 300)
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: [big] + RECORDS)
-    _cap(monkeypatch, 600)
-    result = ToolMessage(f"src/big.py:5  y\n{UTIL}:22  x", tool_call_id="a", name="grep_exact")
-    assert _ids(graph.collect_evidence("r", [], [result])) == ["4"]
-
-
-def test_no_evidence_returns_the_initial_chunks(monkeypatch):
-    initial = _initial(8)
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: RECORDS)
-    assert graph.collect_evidence("r", initial, [ToolMessage("No match", tool_call_id="a", name="grep_exact")]) is initial
-
-
-def test_source_files_come_before_test_files(monkeypatch):
-    records = list(RECORDS)
-    text = ""
-    for i in range(20, 26):
-        records.append(_record(i, f"tests/t{i}.py", 1, 5, "t"))
-        text += f"tests/t{i}.py:2  x\n"
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
-    result = ToolMessage(f"{text}{UTIL}:22  x", tool_call_id="a", name="grep_exact")
-    assert _ids(graph.collect_evidence("r", [], [result])) == ["4", "20", "21", "22", "23", "24"]
-
-
-# ─── Single-line hits ──────────────────────────────────────────────────────────
-
-LONG = _record(9, "src/long.py", 101, 1100, "long")   # line n holds "x{n - 101} = ..."
-
-
-def _long_hits(monkeypatch, initial, *lines):
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: [LONG])
-    text = []
-    for line in lines:
-        text.append(f"src/long.py:{line}  long  x")
-    result = ToolMessage("\n".join(text), tool_call_id="a", name="callers_of")
-    return graph.collect_evidence("r", initial, [result])
-
-
-def test_single_line_hit_is_cut_around_the_line(monkeypatch):
-    chunk = _long_hits(monkeypatch, [], 250)[0]
-    lines = chunk.code.split("\n")
-    assert (chunk.start_line, chunk.end_line, len(lines)) == (240, 260, 21)
-    assert (lines[0], lines[10], lines[20]) == ("    x139 = 139", "    x149 = 149", "    x159 = 159")
-    first = _long_hits(monkeypatch, [], 103)[0]     # never outside the stored chunk
-    assert (first.start_line, first.end_line) == (101, 113)
-    assert first.code.startswith("def long():")
-    last = _long_hits(monkeypatch, [], 1099)[0]
-    assert (last.start_line, last.end_line) == (1089, 1100)
-
-
-def test_hit_hidden_in_an_initial_chunk_is_added(monkeypatch):
-    initial = _initial(9) + [RetrievedChunk.from_record(LONG, source="dense")]
-    initial.insert(0, initial.pop())                # the long function is the best initial chunk
-    contexts = _long_hits(monkeypatch, initial, 600)
-    assert "    x499 = 499" not in graph.shown_chunks(initial)[0]
-    assert (contexts[5].start_line, contexts[5].end_line) == (590, 610)
-    assert "    x499 = 499" in graph.shown_chunks(contexts)[5]
-
-
-def test_two_far_hits_in_one_function_give_two_cuts(monkeypatch):
-    starts = []
-    for c in _long_hits(monkeypatch, [], 150, 152, 350):
-        starts.append(c.start_line)
-    assert starts == [140, 340]                     # line 152 is already in the first cut
-
-
-def test_whole_function_replaces_its_cut(monkeypatch):
-    short = _record(9, "src/long.py", 101, 140, "long")
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: [short])
-    messages = [ToolMessage("src/long.py:120  long  x", tool_call_id="a", name="callers_of"),
-                ToolMessage("src/long.py:101-140  long\ndef long():", tool_call_id="b", name="find_symbol")]
-    contexts = graph.collect_evidence("r", [], messages)
-    assert len(contexts) == 1
-    assert (contexts[0].start_line, contexts[0].end_line) == (101, 140)
-
-
-def test_cut_skips_an_inner_definition_stored_elsewhere(monkeypatch):
-    outer = dict(LONG, start_line=1, end_line=52, code=(
-        "def outer():\n    ... [lines 2-50: inner, indexed separately]\n    inner()\n    return 2"))
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: [outer])
-    result = ToolMessage("src/long.py:51  outer  inner()", tool_call_id="a", name="callers_of")
-    chunk = graph.collect_evidence("r", [], [result])[0]
-    assert (chunk.start_line, chunk.end_line, chunk.code) == (51, 52, "    inner()\n    return 2")
+def test_formats_are_strict_and_every_field_is_required():
+    for response_format in (graph.PLANNER_FORMAT, graph.SELECT_FORMAT):
+        schema = response_format["json_schema"]["schema"]
+        assert response_format["json_schema"]["strict"] is True
+        assert schema["additionalProperties"] is False
+        assert schema["required"] == list(schema["properties"])
+    for action in graph.PLANNER_FORMAT["json_schema"]["schema"]["properties"]["action"]["enum"]:
+        assert f"- {action}: " in graph.PLANNER_PROMPT

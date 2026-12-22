@@ -1,10 +1,11 @@
 """Groq API keys and model calls.
 
 Keys come from GROQ_API_KEYS (comma-separated) or GROQ_API_KEY. On a 429 the
-key is marked limited for Groq's retry-after time and the next ready key is
-used. When every key is limited, sync calls sleep at most once (if the soonest
-key is ready within 20s); the stream raises PoolExhaustedError at once so the
-user sees a rate-limit message instead of a hanging request.
+key is marked limited for that model (Groq limits each model on its own) for
+Groq's retry-after time and the next ready key is used. When every key is
+limited, sync calls sleep at most once (if the soonest key is ready within
+20s); the stream raises PoolExhaustedError at once so the user sees a
+rate-limit message instead of a hanging request.
 """
 
 from __future__ import annotations
@@ -42,13 +43,13 @@ class PoolExhaustedError(Exception):
 
 
 class _Key:
-    """One API key, its clients, and when it may be used again."""
+    """One API key, its clients, and when each model may be used again."""
 
     def __init__(self, api_key: str) -> None:
         from groq import Groq
 
         self.api_key = api_key
-        self.ready_at = 0.0
+        self.ready_at = {}      # model -> time; a model without an entry is ready
         # Retries off: on a 429 the pool moves to the next key instead.
         self._sync = Groq(api_key=api_key, max_retries=0,
                           http_client=httpx.Client(transport=httpx.HTTPTransport(retries=0)))
@@ -60,12 +61,16 @@ class _Key:
         self._async = AsyncGroq(api_key=self.api_key, max_retries=0,
                                 http_client=httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=0)))
 
-    def is_available(self) -> bool:
-        return self.ready_at <= time.monotonic()
+    def wait(self, model: str) -> float:
+        """Seconds until the key is ready for a model; 0 or less if it is ready now."""
+        return self.ready_at.get(model, 0.0) - time.monotonic()
+
+    def is_available(self, model: str) -> bool:
+        return self.wait(model) <= 0
 
 
 class GroqKeyPool:
-    """Round-robin over the keys, skipping keys that are rate-limited."""
+    """Round-robin over the keys, skipping keys that are rate-limited for the model."""
 
     def __init__(self, api_keys: list[str]) -> None:
         if not api_keys:
@@ -79,35 +84,32 @@ class GroqKeyPool:
     def __len__(self) -> int:
         return len(self._keys)
 
-    def best_entry(self) -> _Key:
+    def best_entry(self, model: str) -> _Key:
         """The next ready key in turn, or the one ready soonest when all are limited."""
-        now = time.monotonic()
         with self._lock:
             for step in range(len(self._keys)):
                 i = (self._next + step) % len(self._keys)
-                if self._keys[i].ready_at <= now:
+                if self._keys[i].is_available(model):
                     self._next = i + 1
                     return self._keys[i]
-            return min(self._keys, key=lambda k: k.ready_at)
+            return min(self._keys, key=lambda k: k.wait(model))
 
-    def mark_limited(self, api_key: str, seconds: float) -> None:
+    def mark_limited(self, model: str, api_key: str, seconds: float) -> None:
         with self._lock:
             for k in self._keys:
                 if k.api_key == api_key:
-                    k.ready_at = time.monotonic() + seconds
-        logger.warning("Key ...%s limited for %.0fs | ready %d/%d",
-                       api_key[-6:], seconds, self.available_count(), len(self._keys))
+                    k.ready_at[model] = time.monotonic() + seconds
+        logger.warning("Key ...%s limited for %.0fs on %s | ready %d/%d",
+                       api_key[-6:], seconds, model, self.available_count(model), len(self._keys))
 
-    def soonest_wait(self) -> float:
+    def soonest_wait(self, model: str) -> float:
         """Seconds until a key is ready; 0 if one is ready now."""
-        now = time.monotonic()
         with self._lock:
-            return max(0.0, min(k.ready_at for k in self._keys) - now)
+            return max(0.0, min(k.wait(model) for k in self._keys))
 
-    def available_count(self) -> int:
-        now = time.monotonic()
+    def available_count(self, model: str) -> int:
         with self._lock:
-            return sum(1 for k in self._keys if k.ready_at <= now)
+            return sum(1 for k in self._keys if k.is_available(model))
 
     def reset_async(self) -> None:
         """New async clients, to drop stale connections."""
@@ -179,19 +181,20 @@ def _sync_pool_call(settings, messages: list[dict], max_tokens: int, **kwargs):
     kwargs override the answer model and temperature (helper_chat passes the helper model).
     """
     pool = get_pool()
+    call = {"model": settings.groq_model, "temperature": settings.groq_temperature, **kwargs}
+    model = call["model"]
     for round_no in range(2):
         for _ in range(len(pool)):
-            entry = pool.best_entry()
-            if not entry.is_available():
+            entry = pool.best_entry(model)
+            if not entry.is_available(model):
                 break
-            call = {"model": settings.groq_model, "temperature": settings.groq_temperature, **kwargs}
             try:
                 return entry._sync.chat.completions.create(**call, max_tokens=max_tokens, messages=messages)
             except Exception as exc:
                 if not _is_rate_limit_error(exc):
                     raise
-                pool.mark_limited(entry.api_key, _retry_after_seconds(exc) or 60.0)
-        wait = pool.soonest_wait()
+                pool.mark_limited(model, entry.api_key, _retry_after_seconds(exc) or 60.0)
+        wait = pool.soonest_wait(model)
         if round_no == 1 or wait > _MAX_SLEEP_S:
             raise PoolExhaustedError(wait)
         logger.warning("All %d Groq keys limited; sleeping %.1fs once", len(pool), wait)
@@ -227,15 +230,16 @@ async def astream_answer(
         question, contexts, synthesis_mode, settings,
         conversation_history, deep_mode=deep_mode, repo_map=repo_map,
     )
+    model = settings.groq_model
     pool = get_pool()
     tokens = 0
     for _ in range(len(pool) + 1):
-        entry = pool.best_entry()
-        if not entry.is_available():
-            raise PoolExhaustedError(pool.soonest_wait())
+        entry = pool.best_entry(model)
+        if not entry.is_available(model):
+            raise PoolExhaustedError(pool.soonest_wait(model))
         try:
             stream = await entry._async.chat.completions.create(
-                model=settings.groq_model, temperature=settings.groq_temperature,
+                model=model, temperature=settings.groq_temperature,
                 max_tokens=max_tokens, messages=messages, stream=True,
             )
             finish_reason = None
@@ -255,5 +259,5 @@ async def astream_answer(
             # Once tokens are sent, another key would repeat the answer, so re-raise.
             if not _is_rate_limit_error(exc) or tokens > 0:
                 raise
-            pool.mark_limited(entry.api_key, _retry_after_seconds(exc) or 60.0)
-    raise PoolExhaustedError(pool.soonest_wait())
+            pool.mark_limited(model, entry.api_key, _retry_after_seconds(exc) or 60.0)
+    raise PoolExhaustedError(pool.soonest_wait(model))

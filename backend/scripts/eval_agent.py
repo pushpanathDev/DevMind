@@ -2,8 +2,9 @@
 
 For each question the normal retrieval runs once. Plain RAG answers from those
 chunks; the agent starts from them, follows the code, and answers from what it
-returns. Both answers use the same model, prompt and settings. Results are saved
-after every question and saved ids are skipped, so the run can be split in batches.
+returns. Both answers use the same model and prompt; the agent's answer always gets
+the longer output limit (deep_mode). Results are saved after every question and
+saved ids are skipped, so the run can be split in batches.
 
 Usage (from backend/):
     .venv/Scripts/python.exe scripts/eval_agent.py <user_id> <ids comma-separated> <out.json>
@@ -55,18 +56,29 @@ def count_jina_tokens() -> tuple[list[int], list[int]]:
     return tokens, failed
 
 
-def shown_files(question: str, contexts: list, deep: bool) -> tuple[list[str], int]:
-    """Files of the chunks that the real answer prompt shows, and how many chunks it shows."""
+def count_groq_tokens() -> list[int]:
+    """Total tokens of every planner and select call that Groq answered."""
+    from app.agent import graph
+
+    tokens = []
+
+    class CountingGroq(graph.ChatGroq):
+        def _generate(self, *args, **kwargs):
+            result = super()._generate(*args, **kwargs)
+            tokens.append(result.llm_output["token_usage"]["total_tokens"])
+            return result
+
+    graph.ChatGroq = CountingGroq
+    return tokens
+
+
+def shown_chunks(question: str, contexts: list, deep: bool) -> list:
+    """The chunks that the real answer prompt shows."""
     from app.config import get_settings
     from app.llm.context import _build_messages
 
     messages, _ = _build_messages(question, contexts, False, get_settings(), deep_mode=deep)
-    count = messages[-1]["content"].count("\n=== END SOURCE ")
-    files = []
-    for c in contexts[:count]:
-        if c.file_path not in files:
-            files.append(c.file_path)
-    return files, count
+    return contexts[:messages[-1]["content"].count("\n=== END SOURCE ")]
 
 
 async def write_answer(question: str, contexts: list, deep: bool) -> tuple[str, float]:
@@ -84,8 +96,14 @@ async def write_answer(question: str, contexts: list, deep: bool) -> tuple[str, 
     return text, time.monotonic() - started
 
 
-def side_record(item: dict, files: list[str], chunks: int, answer: str, seconds: float) -> dict:
-    """What is stored for one side: coverage, terms, answer and time."""
+def side_record(item: dict, shown: list, answer: str, seconds: float) -> dict:
+    """What is stored for one side: coverage, terms, chunks, answer and time."""
+    files = []
+    chunks = []
+    for c in shown:
+        chunks.append(f"{c.file_path}:{c.start_line}-{c.end_line}  {c.symbol}")
+        if c.file_path not in files:
+            files.append(c.file_path)
     found_files = []
     for f in item["expected_files"]:
         if f in files:
@@ -99,7 +117,7 @@ def side_record(item: dict, files: list[str], chunks: int, answer: str, seconds:
         coverage = round(len(found_files) / len(item["expected_files"]), 3)
     return {
         "coverage": coverage, "expected_found": found_files, "terms_found": found_terms,
-        "files": files, "chunks_shown": chunks, "seconds": round(seconds, 1), "answer": answer,
+        "files": files, "chunks": chunks, "seconds": round(seconds, 1), "answer": answer,
     }
 
 
@@ -127,6 +145,7 @@ async def main() -> None:
             repo_ids[name] = repo.id
 
     tokens, failed = count_jina_tokens()
+    groq_tokens = count_groq_tokens()
 
     def save() -> None:
         data["jina_tokens"] = earlier_tokens + sum(tokens)
@@ -141,7 +160,7 @@ async def main() -> None:
         question = item["question"]
         repo_id = repo_ids[item["repo"]]
         deep = is_deep_question(question)
-        tokens_before, failed_before = sum(tokens), len(failed)
+        tokens_before, failed_before, groq_before = sum(tokens), len(failed), len(groq_tokens)
 
         started = time.monotonic()
         initial = query_service.retrieve(repo_id, question)
@@ -155,48 +174,41 @@ async def main() -> None:
             print(f"STOPPED at {item['id']}: the agent ran out of Groq keys, not saved")
             break
 
-        same = result.contexts == initial
         try:
             rag_answer, rag_answer_s = await write_answer(question, initial, deep)
-            agent_answer, agent_answer_s = rag_answer, rag_answer_s
-            if not same:
-                agent_answer, agent_answer_s = await write_answer(question, result.contexts, deep)
+            agent_answer, agent_answer_s = await write_answer(question, result.contexts, True)
         except (PoolExhaustedError, groq.RateLimitError) as exc:
             print(f"STOPPED at {item['id']}: Groq rate limit ({type(exc).__name__}), not saved")
             break
 
-        rag_files, rag_chunks = shown_files(question, initial, deep)
-        agent_files, agent_chunks = shown_files(question, result.contexts, deep)
+        rag = side_record(item, shown_chunks(question, initial, deep), rag_answer, retrieval_s + rag_answer_s)
+        agent = side_record(item, shown_chunks(question, result.contexts, True), agent_answer,
+                            retrieval_s + agent_s + agent_answer_s)
         added = []
-        for f in agent_files:
-            if f not in rag_files:
+        for f in agent["files"]:
+            if f not in rag["files"]:
                 added.append(f)
         lost = []
-        for f in rag_files:
-            if f not in agent_files:
+        for f in rag["files"]:
+            if f not in agent["files"]:
                 lost.append(f)
-        repeated = 0
-        for step in result.steps:
-            if step["result"] == graph.REPEATED:
-                repeated += 1
-
-        rag = side_record(item, rag_files, rag_chunks, rag_answer, retrieval_s + rag_answer_s)
-        agent = side_record(item, agent_files, agent_chunks, agent_answer,
-                            retrieval_s + agent_s + agent_answer_s)
+        agent_calls = groq_tokens[groq_before:]
         agent.update({
-            "stopped": result.stopped, "steps": result.steps, "repeated_calls": repeated,
+            "stopped": result.stopped, "steps": result.steps,
             "files_added": added, "files_lost": lost, "agent_seconds": round(agent_s, 1),
+            "groq_calls": len(agent_calls), "groq_tokens": sum(agent_calls),
         })
         data["results"].append({
             "id": item["id"], "repo": item["repo"], "question": question,
-            "negative": item.get("negative", False), "same_contexts": same,
+            "negative": item.get("negative", False), "same_contexts": result.contexts == initial,
             "retrieval_seconds": round(retrieval_s, 1), "retrieval_tokens": retrieval_tokens,
             "question_tokens": sum(tokens) - tokens_before, "rerank_failures": len(failed) - failed_before,
             "rag": rag, "agent": agent,
         })
         save()
-        print(f"{item['id']} saved: stopped={result.stopped} steps={len(result.steps)} repeated={repeated} "
-              f"same={same} tokens={sum(tokens) - tokens_before} rerank_failures={len(failed) - failed_before}",
+        print(f"{item['id']} saved: stopped={result.stopped} steps={len(result.steps)} "
+              f"groq={sum(agent_calls)} jina={sum(tokens) - tokens_before} "
+              f"rerank_failures={len(failed) - failed_before}",
               flush=True)
 
     save()

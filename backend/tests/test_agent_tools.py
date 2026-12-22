@@ -64,32 +64,54 @@ def _chunk(i):
                           language="python", symbol=f"s{i}", kind="function", code=f"code {i}")
 
 
-# ─── search_code ───────────────────────────────────────────────────────────────
+# ─── search ────────────────────────────────────────────────────────────────────
 
-def test_search_code_formats_chunks(monkeypatch):
+def _search(monkeypatch, query, chunks):
     seen = {}
 
-    def fake_retrieve(repo_id, query, final_k=None, **kw):
+    def fake_retrieve(repo_id, text, final_k=None, **kw):
         seen["k"] = final_k
         seen["rerank"] = kw["rerank"]
-        return [_chunk(1), _chunk(2)]
+        return chunks
 
     monkeypatch.setattr(hybrid, "retrieve", fake_retrieve)
-    out = tools.search_code("r", "how")
-    assert seen == {"k": 4, "rerank": False}
-    assert out.startswith("f1.py:1-2  s1\ncode 1\n\nf2.py:1-2  s2\ncode 2")
+    out = tools.search("r", query)
+    assert seen == {"k": 3, "rerank": False}
+    return out
 
 
-def test_search_code_miss(monkeypatch):
-    monkeypatch.setattr(hybrid, "retrieve", lambda *a, **k: [])
-    assert tools.search_code("r", "zzz") == "No code found for: zzz"
+def test_search_lists_exact_matches_before_matches_by_meaning(repo, monkeypatch):
+    long = _chunk(2)
+    long.code = "\n".join(["x"] * 20)
+    out = _search(monkeypatch, "clean(data)", [_chunk(1), long])
+    assert out == (                                         # line 3 is in two chunks, listed once
+        "EXACT MATCHES: 1\nsrc/app.py:3  return clean(data)\n\n"
+        "CLOSEST BY MEANING:\nf1.py:1-2  s1\ncode 1\nf2.py:1-2  s2\n" + "\n".join(["x"] * 8))
 
 
-def test_search_code_is_capped(monkeypatch):
+def test_search_is_case_sensitive_and_says_when_nothing_matches(repo, monkeypatch):
+    out = _search(monkeypatch, "CLEAN(data)", [_chunk(1)])
+    assert out.startswith("EXACT MATCHES: 0\n\nCLOSEST BY MEANING:\nf1.py:1-2")
+    assert tools.search("r", "") == "Give the text to search for."
+
+
+def test_search_orders_source_config_docs_tests_and_shows_eight(repo, monkeypatch):
+    records = []
+    for path, kind in (("CHANGES.rst", "documentation"), ("app.toml", "config"), ("lib/tests/conftest.py", "code"),
+                       ("src/z.py", "code"), ("test_a.py", "test")):
+        records.append(dict(RECORDS[0], file_path=path, chunk_type=kind, end_line=2, code="hit\nhit"))
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
+    lines = _search(monkeypatch, "hit", []).split("\n")
+    assert lines[1:10] == [
+        "src/z.py:1  hit", "src/z.py:2  hit", "app.toml:1  hit", "app.toml:2  hit",
+        "CHANGES.rst:1  hit", "CHANGES.rst:2  hit", "lib/tests/conftest.py:1  hit",
+        "lib/tests/conftest.py:2  hit", "2 more matches not shown"]
+
+
+def test_search_is_capped(repo, monkeypatch):
     big = _chunk(1)
-    big.code = "x = 1\n" * 3000
-    monkeypatch.setattr(hybrid, "retrieve", lambda *a, **k: [big])
-    out = tools.search_code("r", "q")
+    big.code = "\n".join(["y" * 500] * 8)
+    out = _search(monkeypatch, "q", [big, big, big, big])
     assert len(out) < tools.MAX_CHARS + 200
     assert out.splitlines()[-1].startswith("[output cut:")
 
@@ -156,32 +178,7 @@ def test_callees_of_is_capped(repo, monkeypatch):
     assert out.splitlines()[-1].startswith("[output cut:")
 
 
-# ─── grep_exact ────────────────────────────────────────────────────────────────
-
-def test_grep_exact_hit_is_case_sensitive_and_skips_repeated_lines(repo):
-    out = tools.grep_exact("r", "clean(data)")
-    assert out == "src/app.py:3  return clean(data)"       # line 3 is in two chunks
-    assert tools.grep_exact("r", "CLEAN(data)").startswith("No match")
-
-
-def test_grep_exact_miss(repo):
-    assert tools.grep_exact("r", "zzz") == "No match for 'zzz' in the indexed code."
-
-
-def test_grep_exact_more_line(repo, monkeypatch):
-    records = [dict(RECORDS[0], end_line=12, code="hit\n" * 12)]
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
-    lines = tools.grep_exact("r", "hit").split("\n")
-    assert len(lines) == 9
-    assert lines[-1] == "4 more matches not shown"
-
-
-def test_grep_exact_is_capped(repo, monkeypatch):
-    records = [dict(RECORDS[0], end_line=8, code=("hit " + "z" * 5000 + "\n") * 8)]
-    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
-    out = tools.grep_exact("r", "hit")
-    assert len(out) < tools.MAX_CHARS + 200
-
+# ─── Line numbers ──────────────────────────────────────────────────────────────
 
 def test_line_numbers_follow_placeholders_and_skip_the_method_list(repo, monkeypatch):
     outer = dict(RECORDS[0], end_line=22, symbol="outer:1-22", code=(
@@ -189,7 +186,7 @@ def test_line_numbers_follow_placeholders_and_skip_the_method_list(repo, monkeyp
     box = dict(RECORDS[0], id="2", start_line=30, end_line=31, symbol="Box", kind="class", code=(
         "class Box:\n    x = 1\n\n# class Box spans lines 30-90 (1 methods):\n#   L40: def inner(self):"))
     monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: [outer, box])
-    assert tools.grep_exact("r", "inner") == "src/app.py:21  inner()"
+    assert _search(monkeypatch, "inner", []).split("\n")[1] == "src/app.py:21  inner()"
     assert tools.read_lines("r", APP, 20, 22).split("\n")[1:] == [
         "21:     inner()", "22:     return 2", "[lines not in any chunk: 20]"]
 

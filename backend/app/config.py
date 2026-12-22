@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # empty output (e.g. no query rewrites).
     groq_helper_model: str = "openai/gpt-oss-20b"
     groq_helper_reasoning_effort: str = "low"   # "" to omit the parameter
+    # The agent's planner and select calls; the model must support strict JSON output.
+    groq_agent_model: str = "qwen/qwen3.8-27b"
+    groq_agent_reasoning_effort: str = "none"   # "low" for openai/gpt-oss-120b
 
     @property
     def groq_key_list(self) -> list[str]:

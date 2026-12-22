@@ -55,20 +55,17 @@ class _Pool:
     def __init__(self, chunks):
         async def create(**kw):
             return _Stream(chunks)
-        self.entry = SimpleNamespace(api_key="k", is_available=lambda: True, _async=SimpleNamespace(
+        self.entry = SimpleNamespace(api_key="k", is_available=lambda model: True, _async=SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
 
     def __len__(self):
         return 1
 
-    def best_entry(self):
+    def best_entry(self, model):
         return self.entry
 
     def mark_limited(self, *a):
         pass
-
-    def available_count(self):
-        return 1
 
 
 def test_streamed_rag_answer_gets_a_corrected_replace_event(monkeypatch):
