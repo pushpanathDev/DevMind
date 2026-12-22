@@ -1,0 +1,169 @@
+{
+  "commits": {
+    "flask": "49943b5",
+    "langgraph": "ffc3336",
+    "requests-html": "075ac16"
+  },
+  "questions": [
+    {
+      "id": "m01",
+      "repo": "flask",
+      "question": "If a view just returns a dict or a list, how does it end up as a JSON response, and what decides whether the output is indented?",
+      "expected_files": ["src/flask/app.py", "src/flask/json/provider.py"],
+      "must_terms": ["make_response", "DefaultJSONProvider", "compact"],
+      "type": "a",
+      "hops": "app.py make_response sees a dict or list and calls self.json.response, which json/provider.py implements and formats."
+    },
+    {
+      "id": "m02",
+      "repo": "flask",
+      "question": "What calls get_send_file_max_age, and what does each caller pass to it or do with it?",
+      "expected_files": ["src/flask/app.py", "src/flask/blueprints.py", "src/flask/helpers.py"],
+      "must_terms": ["send_static_file", "_prepare_send_file_kwargs", "max_age"],
+      "type": "b",
+      "hops": "The static file views in app.py and blueprints.py call it with the filename; helpers.py hands over the app's method itself as the default max_age."
+    },
+    {
+      "id": "m03",
+      "repo": "flask",
+      "question": "Where is the APPLICATION_ROOT setting used, and what does it change in each place?",
+      "expected_files": ["src/flask/app.py", "src/flask/sessions.py", "src/flask/testing.py"],
+      "must_terms": ["script_name", "SESSION_COOKIE_PATH", "EnvironBuilder"],
+      "type": "c",
+      "hops": "app.py uses it to build URLs outside a request, sessions.py as the fallback cookie path, testing.py in the base URL of test requests."
+    },
+    {
+      "id": "m04",
+      "repo": "flask",
+      "question": "I get an error when I add routes or handlers too late. When is it too late for an app, and when is it too late for a blueprint?",
+      "expected_files": ["src/flask/sansio/app.py", "src/flask/sansio/blueprints.py"],
+      "must_terms": ["_got_first_request", "_got_registered_once", "AssertionError"],
+      "type": "d",
+      "hops": "The same setup check is implemented twice: sansio/app.py tests for the first handled request, sansio/blueprints.py for the first registration."
+    },
+    {
+      "id": "m05",
+      "repo": "flask",
+      "question": "Reading an uploaded file in debug mode gave me a long error about my form's enctype. Where does that message come from, and when does Flask switch it on?",
+      "expected_files": ["src/flask/wrappers.py", "src/flask/debughelpers.py"],
+      "must_terms": ["DebugFilesKeyError", "attach_enctype_error_multidict", "multipart/form-data"],
+      "type": "e",
+      "hops": "wrappers.py checks debug mode and the mimetype while loading form data, then calls into debughelpers.py, which defines the error and its text."
+    },
+    {
+      "id": "m06",
+      "repo": "langgraph",
+      "question": "How does marking a node as deferred make it wait until the rest of the graph is done?",
+      "expected_files": [
+        "libs/langgraph/langgraph/graph/state.py",
+        "libs/langgraph/langgraph/channels/last_value.py",
+        "libs/langgraph/langgraph/pregel/_algo.py"
+      ],
+      "must_terms": ["LastValueAfterFinish", "finish", "apply_writes"],
+      "type": "a",
+      "hops": "graph/state.py gives a deferred node a special trigger channel, channels/last_value.py keeps it unavailable until finish(), and pregel/_algo.py calls finish() when nothing else is triggered."
+    },
+    {
+      "id": "m07",
+      "repo": "langgraph",
+      "question": "What calls apply_writes, and what does each caller pass as the function that picks the next channel version?",
+      "expected_files": [
+        "libs/langgraph/langgraph/pregel/_loop.py",
+        "libs/langgraph/langgraph/pregel/main.py",
+        "libs/langgraph/langgraph/pregel/_draw.py"
+      ],
+      "must_terms": ["checkpointer_get_next_version", "_prepare_state_snapshot", "increment"],
+      "type": "b",
+      "hops": "The run loop passes the checkpointer's version function, main.py passes None for state snapshots and the checkpointer's for updates, _draw.py falls back to increment."
+    },
+    {
+      "id": "m08",
+      "repo": "langgraph",
+      "question": "Where is the nostream tag checked, and what does it keep out of the stream in each place?",
+      "expected_files": [
+        "libs/langgraph/langgraph/constants.py",
+        "libs/langgraph/langgraph/pregel/_messages.py",
+        "libs/langgraph/langgraph/pregel/_tools.py"
+      ],
+      "must_terms": ["TAG_NOSTREAM", "StreamMessagesHandler", "StreamToolCallHandler"],
+      "type": "c",
+      "hops": "constants.py defines the tag; pregel/_messages.py skips tagged model calls and pregel/_tools.py skips tagged tool calls."
+    },
+    {
+      "id": "m09",
+      "repo": "langgraph",
+      "question": "How do the in-memory store and the SQLite store each apply filters like greater-than or not-equal when searching, and how do they differ for text values?",
+      "expected_files": [
+        "libs/checkpoint/langgraph/store/memory/__init__.py",
+        "libs/checkpoint-sqlite/langgraph/store/sqlite/base.py"
+      ],
+      "must_terms": ["_apply_operator", "_get_filter_condition", "json_extract"],
+      "type": "d",
+      "hops": "store/memory compares in Python and converts both sides to float; store/sqlite/base.py builds SQL conditions and compares text as text."
+    },
+    {
+      "id": "m10",
+      "repo": "langgraph",
+      "question": "Two parallel nodes write the same state key and the run fails. Why, and how does adding a reducer to that key change what happens?",
+      "expected_files": [
+        "libs/langgraph/langgraph/graph/state.py",
+        "libs/langgraph/langgraph/channels/last_value.py",
+        "libs/langgraph/langgraph/channels/binop.py"
+      ],
+      "must_terms": ["InvalidUpdateError", "LastValue", "BinaryOperatorAggregate"],
+      "type": "e",
+      "hops": "graph/state.py picks the channel type from the annotation; channels/last_value.py rejects two values in one step, channels/binop.py combines them."
+    },
+    {
+      "id": "m11",
+      "repo": "requests-html",
+      "question": "Which Python versions does the package say it needs, and what happens if the code is loaded on an older one anyway?",
+      "expected_files": ["setup.py", "requests_html.py"],
+      "must_terms": ["python_requires", "version_info", "RuntimeError"],
+      "type": "e",
+      "hops": "setup.py declares the minimum version for installers; requests_html.py checks the running version itself on import."
+    },
+    {
+      "id": "m12",
+      "repo": "requests-html",
+      "question": "Do the packages installed along with this library match what its code imports? Is anything imported but not declared, or declared but never imported directly?",
+      "expected_files": ["setup.py", "requests_html.py"],
+      "must_terms": ["install_requires", "beautifulsoup4", "lxml"],
+      "type": "d",
+      "hops": "Compare the dependency list in setup.py with the import block of requests_html.py: lxml is not declared, beautifulsoup4 is never imported directly."
+    },
+    {
+      "id": "m13",
+      "repo": "requests-html",
+      "question": "JavaScript rendering needs a headless browser. Which dependency and version provides it, and how does a render call end up starting it?",
+      "expected_files": ["setup.py", "requests_html.py"],
+      "must_terms": ["pyppeteer>=0.0.14", "launch", "--no-sandbox"],
+      "type": "a",
+      "hops": "setup.py declares the browser package and version; in requests_html.py render reads the session's browser property, which launches it."
+    },
+    {
+      "id": "m14",
+      "repo": "flask",
+      "question": "How does Flask generate an OpenAPI schema from the registered routes?",
+      "negative": true,
+      "expected_files": [],
+      "must_terms": []
+    },
+    {
+      "id": "m15",
+      "repo": "langgraph",
+      "question": "How does LangGraph publish node results to a RabbitMQ queue?",
+      "negative": true,
+      "expected_files": [],
+      "must_terms": []
+    },
+    {
+      "id": "m16",
+      "repo": "requests-html",
+      "question": "How does requests-html check robots.txt before it fetches a page?",
+      "negative": true,
+      "expected_files": [],
+      "must_terms": []
+    }
+  ]
+}

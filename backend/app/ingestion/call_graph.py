@@ -174,14 +174,15 @@ def _walk(
     language: str,
     current_scope: str | None,
     resolve,
-    edges: dict[tuple[str, str], dict],
+    edges: dict[tuple[str, str, str, str], dict],
 ) -> None:
     """
     Recursively walk the AST.
 
     - When entering a definition node, push its name as the current scope.
     - When a call node is found inside a scope, record the edge.
-    - Edges are keyed by (caller_sym, callee_sym) to deduplicate.
+    - Edges are keyed by (caller_file, caller_sym, callee_sym, edge_type): one edge
+      per caller, and same-named callers in other files are kept.
     """
     def_types  = _DEF_TYPES.get(language, set())
     call_types = _CALL_TYPES.get(language, set())
@@ -197,7 +198,7 @@ def _walk(
     if ntype in call_types and scope_name:
         callee = _callee_name(node, language)
         if callee and callee != scope_name:  # skip trivial self-recursion
-            key = (scope_name, callee)
+            key = (sf.rel_path, scope_name, callee, "call")
             if key not in edges:
                 # BranchSpec.from_path(...): resolve through the class first.
                 receiver = _class_receiver(node)
@@ -425,7 +426,7 @@ def extract_edges(
     source_paths = {}
     for sf in source_files:
         source_paths[str(sf.abs_path.resolve())] = sf.rel_path
-    all_edges: dict[tuple[str, str, str, str], dict] = {}  # global dedup across files
+    all_edges: dict[tuple[str, str, str, str], dict] = {}  # same key as _walk
 
     texts = {}
     for sf in source_files:

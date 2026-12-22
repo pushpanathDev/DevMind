@@ -70,3 +70,8 @@ def _files_for(repo_id: str, symbol: str) -> set[str] | None:
 def callees(repo_id: str, symbol: str, files: set[str] | None = None) -> list[dict]:
     """Edges called from `symbol` (what does X call). Accepts 'Class.method' or 'method'."""
     return _edges(repo_id, "caller_sym", symbol, files if files is not None else _files_for(repo_id, symbol))
+
+
+def callers(repo_id: str, symbol: str, files: set[str] | None = None) -> list[dict]:
+    """Edges that call `symbol` (who calls X). Accepts 'Class.method' or 'method'."""
+    return _edges(repo_id, "callee_sym", symbol, files if files is not None else _files_for(repo_id, symbol))

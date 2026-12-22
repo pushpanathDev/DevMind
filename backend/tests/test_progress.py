@@ -23,6 +23,11 @@ def test_drain_on_empty_queue_returns_empty_list():
     progress.cleanup("t2")
 
 
+def test_drain_on_unknown_repo_creates_no_queue():
+    assert progress.drain("t4") == []
+    assert "t4" not in progress._queues
+
+
 def test_cleanup_removes_the_queue():
     progress.emit("t3", "parse", "start")
     progress.cleanup("t3")

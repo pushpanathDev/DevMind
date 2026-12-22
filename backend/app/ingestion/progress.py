@@ -31,7 +31,9 @@ def emit(repo_id: str, step: str, state: str, msg: str = "") -> None:
 
 def drain(repo_id: str) -> list[dict]:
     """Return all events currently queued for repo_id (used by the SSE endpoint)."""
-    q = _queues.setdefault(repo_id, queue.Queue())
+    q = _queues.get(repo_id)
+    if q is None:
+        return []
     events: list[dict] = []
     while True:
         try:

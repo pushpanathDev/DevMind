@@ -146,6 +146,18 @@ def test_callee_resolves_to_imported_definition(tmp_path):
     assert edges[("pkg_b/runner.py", "run", "get")] == "pkg_a/client.py"
 
 
+def test_same_named_callers_in_two_files_give_two_edges(tmp_path):
+    sfs = []
+    for rel in ("app.py", "blueprints.py"):
+        p = tmp_path / rel
+        p.write_text("def send():\n    return max_age()\n", encoding="utf-8")
+        sfs.append(SourceFile(abs_path=p, rel_path=rel, language="python"))
+    callers = []
+    for e in call_graph.extract_edges(sfs, chunker.chunk_repo(sfs, "r"), "r"):
+        callers.append((e["caller_file"], e["caller_sym"], e["callee_sym"], e["line"]))
+    assert callers == [("app.py", "send", "max_age", 2), ("blueprints.py", "send", "max_age", 2)]
+
+
 def test_callee_without_import_prefers_same_package_and_skips_ambiguous(tmp_path):
     edges = _repo(tmp_path, "def run():\n    return get()\n")
     assert edges[("pkg_b/runner.py", "run", "get")] == "pkg_b/store.py"

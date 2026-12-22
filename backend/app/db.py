@@ -140,10 +140,10 @@ class CallEdge(Base):
         # Fast lookup: "who calls X?" and "what does X call?"
         Index("ix_call_edges_caller", "repo_id", "caller_sym"),
         Index("ix_call_edges_callee", "repo_id", "callee_sym"),
-        # Dedup: one edge per unique (caller, callee) pair per repo
+        # Dedup: one edge per caller (file and name), callee and type
         Index(
             "ix_call_edges_unique",
-            "repo_id", "caller_sym", "callee_sym",
+            "repo_id", "caller_file", "caller_sym", "callee_sym", "edge_type",
             unique=True,
         ),
     )
