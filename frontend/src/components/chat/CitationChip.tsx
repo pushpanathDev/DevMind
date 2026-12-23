@@ -9,7 +9,7 @@ interface Props {
 }
 
 const CHIP_CLASS =
-  "mx-0.5 inline-flex max-w-full whitespace-nowrap rounded-[7px] px-[7px] py-1 align-baseline font-mono text-[13px] leading-normal";
+  "mx-0.5 inline-flex max-w-full whitespace-nowrap rounded-[7px] px-2 py-px align-baseline font-mono text-[13px] leading-6";
 
 export function CitationChip({ citation, open, onOpen }: Props) {
   const { path, lines } = citation;

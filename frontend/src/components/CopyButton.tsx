@@ -27,9 +27,11 @@ export function CopyButton({ text, label, iconOnly = false }: Props) {
       type="button"
       onClick={copy}
       title={iconOnly ? label : undefined}
-      className="inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center gap-2 text-sm text-dm-text-2 transition-colors hover:text-dm-text-1"
+      className={iconOnly
+        ? "inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-[9px] text-dm-code -outline-offset-2 transition-colors hover:bg-dm-elevated lg:h-9 lg:w-9"
+        : "min-h-11 transition-colors hover:text-dm-text-1 lg:min-h-8"}
     >
-      <Icon aria-hidden="true" className="h-4 w-4" />
+      {iconOnly && <Icon aria-hidden="true" className="h-4 w-4" />}
       <span aria-live="polite" className={iconOnly ? "sr-only" : ""}>{copied ? "Copied" : label}</span>
     </button>
   );

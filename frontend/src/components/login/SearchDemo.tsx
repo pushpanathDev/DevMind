@@ -16,7 +16,7 @@ export function SearchDemo() {
   return (
     <section
       aria-label="A search through real code"
-      className="flex min-h-[560px] min-w-0 flex-[1.35_1_520px] flex-col justify-center overflow-hidden bg-dm-panel bg-glow-login"
+      className="flex min-h-[560px] min-w-0 flex-[1.35_1_520px] flex-col justify-center overflow-hidden bg-dm-panel bg-glow-demo"
     >
       <div className="flex flex-col gap-[22px] py-10 pl-[clamp(20px,5vw,76px)]">
         <p className="text-balance pr-6 text-[26px] font-semibold leading-tight tracking-[-0.02em]">

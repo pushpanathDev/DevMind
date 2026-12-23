@@ -50,7 +50,7 @@ export function ChatRow({ chat, active, onOpen, onRename, onDelete }: Props) {
               void endRename(false);
             }
           }}
-          className="min-h-11 w-full rounded-lg border border-dm-control bg-dm-surface px-2 text-base -outline-offset-2 lg:text-[15px]"
+          className="min-h-11 w-full rounded-lg border border-dm-control bg-dm-surface px-2.5 text-base -outline-offset-2 lg:min-h-[38px] lg:text-[14.5px]"
         />
       </li>
     );
@@ -62,7 +62,7 @@ export function ChatRow({ chat, active, onOpen, onRename, onDelete }: Props) {
         type="button"
         onClick={onOpen}
         aria-current={active ? "true" : undefined}
-        className={`min-h-11 min-w-0 flex-1 rounded-lg px-2 py-[9px] text-left leading-snug -outline-offset-2 ${active ? "font-medium" : "text-dm-text-2"}`}
+        className={`min-h-11 min-w-0 flex-1 rounded-lg py-2 pl-2.5 text-left leading-snug -outline-offset-2 lg:min-h-[38px] ${active ? "" : "text-dm-text-2"}`}
       >
         <span className="line-clamp-2 break-words">{chat.title}</span>
       </button>

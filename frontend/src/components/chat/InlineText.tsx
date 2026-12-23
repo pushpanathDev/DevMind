@@ -4,6 +4,9 @@ import { PathText } from "@/components/PathText";
 /** Inline code, [file:10-45], **bold** and *italic*, in this order. */
 const MARKS = /(`[^`]+`|\[[^\]\n]+?:\d+-\d+\]|\*\*[\s\S]+?\*\*|\*[^*\s](?:[^*]*[^*\s])?\*)/g;
 
+/** Inline code up to this length stays on one line. */
+const SHORT_CODE = 16;
+
 interface Props {
   text: string;
   renderCitation: (raw: string) => React.ReactNode;
@@ -15,7 +18,9 @@ export function InlineText({ text, renderCitation }: Props) {
     // split() puts the marks at the odd places.
     if (index % 2 === 0) return <PathText text={part} />;
     if (part.startsWith("`")) {
-      return <code className="font-mono text-[14.5px] [overflow-wrap:break-word]"><PathText text={part.slice(1, -1)} /></code>;
+      const code = part.slice(1, -1);
+      const wrap = code.length <= SHORT_CODE ? "whitespace-nowrap" : "[overflow-wrap:break-word]";
+      return <code className={`font-mono text-[.9em] ${wrap}`}><PathText text={code} /></code>;
     }
     if (part.startsWith("[")) return renderCitation(part.slice(1, -1));
     if (part.startsWith("**")) {

@@ -39,6 +39,11 @@ export function stepTarget(step: AgentStep): string {
   return step.detail.split("/").pop() ?? step.detail;
 }
 
+/** A finished step can be opened only when it has something to show. */
+export function hasPreview(step: AgentStep): boolean {
+  return step.preview !== undefined && step.preview.length > 0;
+}
+
 /** The backend sends at most this many preview lines, so a full preview can stand for more. */
 const FULL_PREVIEW = 7;
 
@@ -61,7 +66,7 @@ export function resultText(step: AgentStep): string {
     case "search": {
       const files = `${shown} ${count === 1 ? "file" : "files"}`;
       // Without an exact match the preview holds the code that is closest in meaning.
-      return step.found.startsWith("0 ") ? `Similar code in ${files}` : `Found in ${files}`;
+      return step.found.startsWith("0 ") ? `Similar code in ${files}` : files;
     }
     case "callers_of":
       return `${shown} ${count === 1 ? "caller" : "callers"}`;

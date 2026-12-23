@@ -11,7 +11,7 @@ html {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #343a42 transparent;
+  scrollbar-color: #343a45 transparent;
 }
 
 /* In the base layer, so that a class can move the outline inside its element. */

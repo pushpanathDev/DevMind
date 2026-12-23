@@ -2,11 +2,9 @@ import { ChevronDown } from "lucide-react";
 import { fallbackText } from "@/lib/agentText";
 import { findSource, parseCitation, type SourceSelection } from "@/lib/sources";
 import type { ChatMessage } from "@/lib/types";
-import { AgentSteps } from "./AgentSteps";
 import { AnswerText } from "./AnswerText";
 import { CitationChip } from "./CitationChip";
 import { LiveSearch } from "./LiveSearch";
-import { SourcesLine } from "./SourcesLine";
 
 interface Props {
   answer: ChatMessage;
@@ -19,7 +17,7 @@ interface Props {
 
 function RewrittenQuestion({ question }: { question: string }) {
   return (
-    <details className="group text-sm text-dm-text-2">
+    <details className="group max-w-line text-sm text-dm-text-2">
       <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-2 transition-colors hover:text-dm-text-1 [&::-webkit-details-marker]:hidden">
         Question rewritten from chat history
         <ChevronDown aria-hidden="true" className="h-4 w-4 transition-transform group-open:rotate-180" />
@@ -59,22 +57,20 @@ export function Answer({ answer, waitSeconds, source, onOpenSource }: Props) {
 
   return (
     <>
-      {answer.streaming ? <LiveSearch answer={answer} /> : <AgentSteps answer={answer} />}
-      {fallback && <p className="-mt-3 text-sm text-dm-text-2">{fallback}</p>}
-      {answer.role === "error" && <p role="alert" className="break-words text-red-400">{answer.content}</p>}
+      {/* An answer that is asked again keeps its id, but gets a new time. */}
+      <LiveSearch key={answer.timestamp.getTime()} answer={answer} />
+      {fallback && <p className="-mt-2 max-w-line text-[13.5px] text-dm-text-2">{fallback}</p>}
+      {answer.role === "error" && <p role="alert" className="max-w-line break-words text-red-400">{answer.content}</p>}
       {answer.role === "rate_limit" && <p className="text-dm-text-2">{waitText(waitSeconds)}</p>}
       {answer.role === "assistant" && answer.content && (
         <AnswerText text={answer.content} renderCitation={renderCitation} />
       )}
       {answer.interrupted && (
-        <p className="text-[15px] text-dm-text-2">
+        <p className="text-dm-text-2">
           {answer.content ? "This answer stopped before the end." : "Stopped before any text arrived."}
         </p>
       )}
       {!answer.streaming && rewritten.length > 0 && <RewrittenQuestion question={rewritten[0]} />}
-      {!answer.streaming && answer.role === "assistant" && answer.content && (contexts.length > 0 || answer.confidence_label) && (
-        <SourcesLine answer={answer} source={source} onOpenSource={onOpenSource} />
-      )}
     </>
   );
 }

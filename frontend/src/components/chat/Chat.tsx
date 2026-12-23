@@ -1,22 +1,25 @@
 "use client";
 
-import { ArrowDown } from "lucide-react";
-import { CodePanel } from "@/components/workspace/CodePanel";
-import { MainArea, type TopBarProps } from "@/components/workspace/MainArea";
+import { useRef, useState } from "react";
+import { CodeSide } from "@/components/workspace/CodeSide";
+import { MainArea, SideArea, type TopBarProps } from "@/components/workspace/MainArea";
+import { ResizeHandle } from "@/components/workspace/ResizeHandle";
 import { SidePanel } from "@/components/workspace/SidePanel";
 import { useChat } from "@/hooks/useChat";
-import { useCodePanel } from "@/hooks/useCodePanel";
-import { useQuestionScroll } from "@/hooks/useQuestionScroll";
+import type { RepoFiles } from "@/hooks/useRepoFiles";
 import { toTurns } from "@/lib/chatMessages";
+import { type CodeLayout } from "@/lib/codeSplit";
 import { downloadChat } from "@/lib/exportChat";
-import type { SourceSelection } from "@/lib/sources";
-import type { ConversationMode, ConversationOut, ConversationWithMessages, Repo } from "@/lib/types";
-import { Composer } from "./Composer";
-import { EmptyChat } from "./EmptyChat";
+import { chooseSideView, firstSource, type SidePick, type SideView, type SourceSelection } from "@/lib/sources";
+import type { ChatMessage, ConversationMode, ConversationOut, ConversationWithMessages, Repo } from "@/lib/types";
+import { Composer, type ComposerHandle } from "./Composer";
+import { Conversation } from "./Conversation";
+import { StarterQuestions } from "./StarterQuestions";
 import { TurnView } from "./TurnView";
 
 interface Props {
   repo: Repo;
+  repoFiles: RepoFiles;
   topBar: TopBarProps;
   conversationId?: string;
   loadedConversation?: ConversationWithMessages;
@@ -24,20 +27,16 @@ interface Props {
   onModeChange: (mode: ConversationMode) => void;
   onConversationCreated: (conversation: ConversationOut) => void;
   onMessagesSaved: () => void;
-  /** The code has its own column. */
+  onNewChat: () => void;
+  /** The right side has its own column. If not, it opens as a panel over the page. */
   wide: boolean;
-  /** The source whose code is open, or null. */
-  source: SourceSelection | null;
-  onSourceChange: (source: SourceSelection | null) => void;
+  /** The size of that column, which the reader can change. */
+  layout: CodeLayout;
 }
 
-/** Messages and composer share one column. The gutters keep both in line next to a scrollbar. */
-const AREA_CLASS = "relative px-4 [scrollbar-gutter:stable_both-edges]";
-const COLUMN_CLASS = "mx-auto w-full max-w-[772px]";
-
-/** The chat and, next to it or over it, the code of one source. */
+/** The conversation on the left and the code on the right. */
 export function Chat(props: Props) {
-  const { repo, mode, wide, source, onModeChange, onSourceChange } = props;
+  const { repo, mode, wide, onModeChange } = props;
   const { messages, loading, rateLimitWaits, send, retry, stop } = useChat({
     repoId: repo.id,
     conversationId: props.conversationId,
@@ -45,22 +44,53 @@ export function Chat(props: Props) {
     onConversationCreated: props.onConversationCreated,
     onMessagesSaved: props.onMessagesSaved,
   });
-  const { boxRef, latestRef, fillsBox, atBottom, checkBottom, jumpToLatest, showQuestion } = useQuestionScroll();
-  const { openCode, closeCode } = useCodePanel({ boxRef, wide, source, onSourceChange });
+  const composerRef = useRef<ComposerHandle>(null);
+  /** Questions asked in this visit. */
+  const [asked, setAsked] = useState(0);
+  /** What the reader opened on the right side since the last question. */
+  const [pick, setPick] = useState<SidePick | null>(null);
+  /** What the right side showed when the last question was asked. */
+  const [before, setBefore] = useState<SideView>({ kind: "files" });
 
   const turns = toTurns(messages);
-  const latestAnswer = turns[turns.length - 1]?.answer;
-  const contexts = messages.find((msg) => msg.id === source?.answerId)?.contexts ?? [];
+  const isNew = turns.length === 0;
+  const latestAnswer = turns[turns.length - 1]?.answer ?? null;
+  const view = chooseSideView(latestAnswer, pick, before, wide);
+  const source = view?.kind === "code" ? view.source : null;
+
+  const openView = (next: SideView) => {
+    setPick({ view: next, wide });
+    if (wide && props.layout.hidden) props.layout.onHiddenChange(false);
+  };
+
+  /** The button gets the focus, so that a closed panel gives it back. */
+  const openFrom = (next: SideView, trigger: HTMLElement) => {
+    trigger.focus({ preventScroll: true });
+    openView(next);
+  };
+
+  const openSource = (answer: ChatMessage, next: SourceSelection, trigger: HTMLElement) =>
+    openFrom({ kind: "code", source: next, contexts: answer.contexts ?? [] }, trigger);
+
+  const latestSource = latestAnswer && firstSource(latestAnswer);
+  const openLatest = (button: HTMLElement) => {
+    if (latestSource) openSource(latestAnswer, latestSource, button);
+    else openFrom({ kind: "files" }, button);
+  };
+
+  const startAnswer = () => {
+    if (view) setBefore(view);
+    setPick(null);
+    setAsked(asked + 1);
+  };
 
   const ask = (question: string) => {
-    onSourceChange(null);
-    showQuestion();
+    startAnswer();
     send(question, mode);
   };
 
   const askAgain = (answerMode: ConversationMode) => {
-    onSourceChange(null);
-    showQuestion();
+    startAnswer();
     retry(turns[turns.length - 1].question.id, answerMode);
   };
 
@@ -69,62 +99,48 @@ export function Chat(props: Props) {
     askAgain("rag");
   };
 
-  const renderCode = (onClose: () => void) => source && (
-    <CodePanel
-      repo={repo}
-      contexts={contexts}
-      source={source}
-      onMove={(index) => onSourceChange({ ...source, index, lines: null })}
-      onClose={onClose}
-    />
-  );
+  const askAboutFile = (path: string) => composerRef.current?.fill(`What does ${path} do?`);
+
+  const sideProps = { repo, repoFiles: props.repoFiles, onViewChange: openView };
 
   return (
     <>
       <MainArea
         {...props.topBar}
-        onOpenSources={latestAnswer?.contexts?.length
-          ? (button) => openCode({ answerId: latestAnswer.id, index: 0, lines: null }, button)
-          : undefined}
+        sideButton={wide ? undefined : { label: latestSource ? "Sources" : "Files", onClick: openLatest }}
       >
-        <div className="relative min-h-0 flex-1">
-          <div ref={boxRef} onScroll={checkBottom} className={`h-full [container-type:size] overflow-y-auto pb-6 pt-7 ${AREA_CLASS}`}>
-            <div className={`flex flex-col gap-10 ${COLUMN_CLASS}`}>
-              {turns.length === 0 && <EmptyChat repoName={repo.name} onAsk={ask} />}
-              {turns.map((turn, index) => (
+        {/* The question box keeps its place in this list, so it keeps the focus when it moves to the bottom. */}
+        <div className={`min-h-0 flex-1 ${isNew ? "overflow-y-auto px-4 py-[26px] lg:px-7" : "flex flex-col"}`}>
+          {isNew && (
+            <h2 className="mb-3.5 break-words text-[21px] font-semibold leading-[1.3] tracking-[-0.012em]">
+              What do you want to know about {repo.name}?
+            </h2>
+          )}
+          {!isNew && (
+            <Conversation
+              turns={turns}
+              asked={asked}
+              renderTurn={(turn, isLatest) => (
                 <TurnView
-                  key={turn.question.id}
                   turn={turn}
-                  isLatest={index === turns.length - 1}
-                  sectionRef={index === turns.length - 1 ? latestRef : undefined}
-                  fillsBox={fillsBox && index === turns.length - 1}
+                  isLatest={isLatest}
                   loading={loading}
                   waitSeconds={turn.answer ? rateLimitWaits[turn.answer.id] ?? 0 : 0}
-                  source={source?.answerId === turn.answer?.id ? source : null}
-                  onOpenSource={openCode}
+                  source={source && source.answerId === turn.answer?.id ? source : null}
+                  onOpenSource={(next, trigger) => openSource(turn.answer!, next, trigger)}
                   onRetry={() => askAgain(mode)}
                   onRetryQuick={askInQuickMode}
+                  onNewChat={props.onNewChat}
                   onExport={() => downloadChat(messages, repo.name)}
                 />
-              ))}
-            </div>
-          </div>
-          {!atBottom && (
-            <button
-              type="button"
-              onClick={jumpToLatest}
-              aria-label="Jump to latest"
-              title="Jump to latest"
-              className="absolute bottom-3 left-1/2 -ml-[18px] flex h-9 w-9 animate-fade-in items-center justify-center rounded-full border border-dm-control bg-dm-surface shadow-modal transition-colors hover:bg-dm-elevated"
-            >
-              <ArrowDown aria-hidden="true" className="h-4 w-4" />
-            </button>
+              )}
+            />
           )}
-        </div>
-        <div className={`flex-shrink-0 overflow-y-hidden pb-3 lg:pb-5 ${AREA_CLASS}`}>
-          <div className={COLUMN_CLASS}>
+          <div className={isNew ? "" : "flex-shrink-0 px-3 pb-3 lg:px-5 lg:pb-[18px]"}>
             <Composer
-              placeholder={turns.length === 0 ? `Ask about ${repo.name}` : `Ask a follow-up about ${repo.name}`}
+              ref={composerRef}
+              placeholder={isNew ? "Name a function, a file or a behaviour" : "Ask a follow-up"}
+              rows={isNew ? 2 : 1}
               mode={mode}
               loading={loading}
               onModeChange={onModeChange}
@@ -132,17 +148,25 @@ export function Chat(props: Props) {
               onStop={stop}
             />
           </div>
+          {isNew && <StarterQuestions onAsk={ask} />}
         </div>
       </MainArea>
 
-      {contexts.length > 0 && wide && (
-        <section aria-label="Code" className="flex min-w-0 flex-[51_51_0%] animate-from-right overflow-hidden rounded-2xl border border-dm-border">
-          {renderCode(closeCode)}
-        </section>
+      {view && wide && (
+        <>
+          <SideArea layout={props.layout}>
+            <CodeSide {...sideProps} view={view} onPickFile={askAboutFile} />
+          </SideArea>
+          {!props.layout.hidden && <ResizeHandle layout={props.layout} />}
+        </>
       )}
-      {contexts.length > 0 && !wide && (
-        <SidePanel side="right" label="Code" onClosed={closeCode}>
-          {(close) => renderCode(() => close())}
+      {view && !wide && (
+        <SidePanel side="right" label="Code" onClosed={() => setPick(null)}>
+          {(close) => (
+            <div className="flex h-full bg-dm-panel">
+              <CodeSide {...sideProps} view={view} onPickFile={(path) => close(() => askAboutFile(path))} onClose={() => close()} />
+            </div>
+          )}
         </SidePanel>
       )}
     </>

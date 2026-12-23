@@ -23,7 +23,7 @@ export function RowMenu({ label, items }: { label: string; items: MenuItem[] }) 
       buttonRef={buttonRef}
       label={label}
       button={<MoreHorizontal aria-hidden="true" className="h-4 w-4" />}
-      buttonClass="flex h-11 w-11 items-center justify-center rounded-lg text-dm-text-3 -outline-offset-2 transition-colors hover:text-dm-text-1"
+      buttonClass="flex h-11 w-11 items-center justify-center lg:h-9 lg:w-9 rounded-lg text-dm-text-3 -outline-offset-2 transition-colors hover:text-dm-text-1"
       panelClass="right-0 top-full w-48"
     >
       {(close) => (

@@ -14,6 +14,7 @@ import type {
   ConversationWithMessages,
   QueryStreamEvent,
   Repo,
+  RepoFile,
   User,
 } from "./types";
 import { clearToken, getAuthHeader } from "./auth";
@@ -121,6 +122,8 @@ export const fetchCurrentUser = () => request<User>("/auth/me");
 export const listRepos = () => request<Repo[]>("/repos");
 
 export const getRepo = (id: string) => request<Repo>(`/repos/${id}`);
+
+export const listFiles = (id: string) => request<RepoFile[]>(`/repos/${id}/files`);
 
 /** Read authenticated repo indexing status events from the SSE endpoint. */
 export async function streamRepoStatus(

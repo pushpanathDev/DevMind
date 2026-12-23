@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { countSteps, fallbackText, isAgentLimit, resultText, stepName, stepTarget } from "../src/lib/agentText.ts";
+import { countSteps, fallbackText, hasPreview, isAgentLimit, resultText, stepName, stepTarget } from "../src/lib/agentText.ts";
 
 function result(stopped, fallback) {
   return { stopped, fallback, steps: 3, seconds: 7.1 };
@@ -27,8 +27,8 @@ function step(action, detail, found, count) {
 }
 
 test("the result of a step is short", () => {
-  assert.equal(resultText(step("search", "timeout", "9 exact matches", 5)), "Found in 5 files");
-  assert.equal(resultText(step("search", "timeout", "90 exact matches", 7)), "Found in 7 or more files");
+  assert.equal(resultText(step("search", "timeout", "9 exact matches", 5)), "5 files");
+  assert.equal(resultText(step("search", "timeout", "90 exact matches", 7)), "7 or more files");
   assert.equal(resultText(step("search", "how it waits", "0 exact matches", 1)), "Similar code in 1 file");
   assert.equal(resultText(step("search", "timeout", "Already checked", 0)), "Already checked");
   assert.equal(resultText(step("find_symbol", "send", "src/a.py:1-9", 7)), "a.py");
@@ -36,6 +36,12 @@ test("the result of a step is short", () => {
   assert.equal(resultText(step("callers_of", "send", "src/a.py:1", 2)), "2 callers");
   assert.equal(resultText(step("callees_of", "send", "x  src/a.py:1", 1)), "1 call");
   assert.equal(resultText(step("read_lines", "src/a.py:1-200", "src/a.py:1-80", 7)), "Lines 1 to 80");
+});
+
+test("a step without a preview cannot be opened", () => {
+  assert.equal(hasPreview(step("search", "timeout", "9 exact matches", 5)), true);
+  assert.equal(hasPreview(step("callers_of", "send", "", 0)), false);
+  assert.equal(hasPreview({ ...step("search", "timeout", "", 0), preview: undefined }), false);
 });
 
 test("only a read step loses the folders of its target", () => {

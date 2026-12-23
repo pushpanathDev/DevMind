@@ -3,15 +3,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 /** The reader counts as "at the bottom" within this distance. */
 const NEAR_BOTTOM_PX = 48;
 /** Space above the question: the top padding of the box. */
-const TOP_SPACE_PX = 28;
+const TOP_SPACE_PX = 26;
 
-/** Opens a chat at its end. A new question goes to the top and stays there while its answer arrives. */
-export function useQuestionScroll() {
+/**
+ * Opens a chat at its end. A new question goes to the top and stays there while its answer arrives.
+ * asked is the number of questions asked in this visit.
+ */
+export function useQuestionScroll(asked: number) {
   const boxRef = useRef<HTMLDivElement>(null);
   /** The latest question with its answer. */
   const latestRef = useRef<HTMLElement>(null);
-  /** Questions asked in this visit. From the first one on, the latest turn is as high as the box. */
-  const [asked, setAsked] = useState(0);
   const [atBottom, setAtBottom] = useState(true);
 
   const jumpToLatest = () => {
@@ -43,7 +44,5 @@ export function useQuestionScroll() {
     return () => observer.disconnect();
   }, []);
 
-  const showQuestion = () => setAsked((count) => count + 1);
-
-  return { boxRef, latestRef, fillsBox: asked > 0, atBottom, checkBottom, jumpToLatest, showQuestion };
+  return { boxRef, latestRef, atBottom, checkBottom, jumpToLatest };
 }

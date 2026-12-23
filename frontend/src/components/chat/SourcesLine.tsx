@@ -13,23 +13,18 @@ interface Props {
   onOpenSource: (source: SourceSelection, trigger: HTMLElement) => void;
 }
 
-/** Under an answer: how well the code matches the question, and the list of its sources. */
+/** The first items of the row under an answer: its sources, and how well they match the question. */
 export function SourcesLine({ answer, source, onOpenSource }: Props) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const contexts = answer.contexts ?? [];
 
   return (
-    <div className="flex flex-wrap items-center gap-x-5 text-sm text-dm-text-2">
-      {answer.confidence_label && (
-        <span title="How closely the code matches the question, not proof that the answer is right." className="cursor-help">
-          {matchText(answer.confidence_label)}
-        </span>
-      )}
+    <>
       {contexts.length > 0 && (
         <Popover
           buttonRef={buttonRef}
           button={<>{filesUsed(contexts)}<ChevronDown aria-hidden="true" className="h-4 w-4" /></>}
-          buttonClass="inline-flex min-h-11 items-center gap-1.5 transition-colors hover:text-dm-text-1"
+          buttonClass="inline-flex min-h-11 items-center gap-1 transition-colors hover:text-dm-text-1 lg:min-h-8"
           panelClass="left-0 top-full max-h-72 w-[min(380px,calc(100vw-48px))]"
         >
           {(close) => (
@@ -61,6 +56,11 @@ export function SourcesLine({ answer, source, onOpenSource }: Props) {
           )}
         </Popover>
       )}
-    </div>
+      {answer.confidence_label && (
+        <span title="How closely the code matches the question, not proof that the answer is right." className="cursor-help">
+          {matchText(answer.confidence_label)}
+        </span>
+      )}
+    </>
   );
 }

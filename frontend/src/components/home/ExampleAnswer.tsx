@@ -39,7 +39,7 @@ export function ExampleAnswer() {
   return (
     <section
       aria-label="Example answer"
-      className="flex min-h-[600px] min-w-0 flex-[1_1_520px] flex-col justify-center gap-[18px] overflow-hidden bg-dm-panel bg-glow-example pb-12 pl-[clamp(18px,3vw,44px)] pt-[clamp(36px,5.4vw,84px)]"
+      className="flex min-h-[600px] min-w-0 flex-[1_1_520px] flex-col justify-center gap-[18px] overflow-hidden bg-dm-panel bg-glow-demo pb-12 pl-[clamp(18px,3vw,44px)] pt-[clamp(36px,5.4vw,84px)]"
     >
       <p className="text-balance pr-6 text-2xl font-semibold leading-tight tracking-[-0.02em]">
         Does AsyncHTMLSession use aiohttp?

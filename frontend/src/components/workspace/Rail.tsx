@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ExternalLink, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { Book, ExternalLink, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import type { useConversations } from "@/hooks/useConversations";
 import { useUser } from "@/hooks/useUser";
@@ -23,8 +23,6 @@ export interface RailProps {
   close?: ClosePanel;
 }
 
-const DOT_CLASS = "h-[7px] w-[7px] flex-shrink-0 rounded-full";
-
 export function Rail({ repo, repos, chats, onReindex, onDeleteRepo, onProblem, close }: RailProps) {
   const { user, signOut } = useUser();
   const shownRepos = repos.length > 0 ? repos : [repo];
@@ -39,8 +37,8 @@ export function Rail({ repo, repos, chats, onReindex, onDeleteRepo, onProblem, c
   ];
 
   return (
-    <nav aria-label="Repositories and chats" className="flex h-full flex-col px-3 pb-2 pt-[18px] text-[15px]">
-      <div className="flex min-h-11 items-center justify-between px-2">
+    <nav aria-label="Repositories and chats" className="flex h-full flex-col px-3 pb-2 pt-3 text-[14.5px]">
+      <div className="flex min-h-11 items-center justify-between px-2.5">
         {/* The drawer has its own history entry; the next page takes its place. */}
         <Link href="/" replace={close !== undefined} className="flex min-h-11 items-center transition-colors hover:text-dm-text-2">
           <Logo />
@@ -55,20 +53,20 @@ export function Rail({ repo, repos, chats, onReindex, onDeleteRepo, onProblem, c
       <button
         type="button"
         onClick={() => run(chats.startNew)}
-        className="mt-3 flex min-h-11 w-full flex-shrink-0 items-center justify-center gap-2 rounded-xl border border-dm-control font-semibold transition-colors hover:bg-dm-elevated"
+        className="mt-3.5 flex min-h-11 w-full flex-shrink-0 items-center gap-2.5 rounded-[9px] border border-dm-border-strong bg-dm-surface px-2.5 font-semibold transition-colors hover:border-dm-control lg:min-h-10"
       >
         <Plus aria-hidden="true" className="h-[18px] w-[18px]" />
         New chat
       </button>
 
-      <div className="mt-[18px] flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto">
+      <div className="mt-5 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto">
         <section aria-labelledby="rail-repos">
-          <h2 id="rail-repos" className="px-2 pb-1.5 text-[13px] text-dm-text-3">Repositories</h2>
+          <h2 id="rail-repos" className="px-2.5 pb-1.5 text-[13px] text-dm-text-3">Repositories</h2>
           <ul className="flex flex-col gap-0.5">
             {shownRepos.map((item) => item.id === repo.id ? (
               <li key={item.id} className="flex items-center rounded-lg bg-dm-elevated">
-                <span aria-current="page" className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-2 font-semibold">
-                  <span aria-hidden="true" className={`${DOT_CLASS} bg-dm-teal`} />
+                <span aria-current="page" className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 pl-2.5 font-semibold lg:min-h-[38px]">
+                  <Book aria-hidden="true" className="h-4 w-4 flex-shrink-0" />
                   <span className="truncate" title={item.name}>{item.name}</span>
                 </span>
                 <RowMenu label={`Actions for ${item.name}`} items={openRepoMenu} />
@@ -78,9 +76,9 @@ export function Rail({ repo, repos, chats, onReindex, onDeleteRepo, onProblem, c
                 <Link
                   href={`/repos/${item.id}`}
                   replace={close !== undefined}
-                  className="flex min-h-11 items-center gap-2.5 rounded-lg px-2 text-dm-text-2 -outline-offset-2 transition-colors hover:bg-dm-elevated"
+                  className="flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 text-dm-text-2 -outline-offset-2 transition-colors hover:bg-dm-elevated lg:min-h-[38px]"
                 >
-                  <span aria-hidden="true" className={`${DOT_CLASS} bg-[#4a5057]`} />
+                  <Book aria-hidden="true" className="h-4 w-4 flex-shrink-0" />
                   <span className="truncate" title={item.name}>{item.name}</span>
                   {item.status !== "ready" && (
                     <span className="ml-auto text-[13px] text-dm-text-3">{item.status === "failed" ? "Failed" : "Indexing"}</span>
@@ -92,16 +90,16 @@ export function Rail({ repo, repos, chats, onReindex, onDeleteRepo, onProblem, c
         </section>
 
         <section aria-labelledby="rail-chats" className="pb-3">
-          <h2 id="rail-chats" className="truncate px-2 pb-1.5 text-[13px] text-dm-text-3">Chats in {repo.name}</h2>
+          <h2 id="rail-chats" className="truncate px-2.5 pb-1.5 text-[13px] text-dm-text-3">Chats in {repo.name}</h2>
           {chats.conversations.length === 0 && (
-            <p className="px-2 py-1 text-sm text-dm-text-3">
+            <p className="px-2.5 py-1 text-sm text-dm-text-3">
               {chats.listStatus === "loading" && "Loading your chats…"}
               {chats.listStatus === "failed" && "Could not load your chats."}
               {chats.listStatus === "ready" && "No chats yet."}
             </p>
           )}
           {chats.conversations.length === 0 && chats.listStatus === "failed" && (
-            <button type="button" onClick={chats.refresh} className="min-h-11 px-2 text-sm font-semibold hover:text-dm-text-2">
+            <button type="button" onClick={chats.refresh} className="min-h-11 px-2.5 text-sm font-semibold hover:text-dm-text-2">
               Try again
             </button>
           )}
@@ -122,7 +120,7 @@ export function Rail({ repo, repos, chats, onReindex, onDeleteRepo, onProblem, c
         </section>
       </div>
 
-      <div className="flex items-center justify-between gap-2 px-2 pt-1 text-sm text-dm-text-2">
+      <div className="flex items-center justify-between gap-2 px-2.5 pt-1 text-dm-text-2">
         <span className="min-w-0 truncate">{user?.name}</span>
         <button type="button" onClick={signOut} className="min-h-11 flex-shrink-0 transition-colors hover:text-dm-text-1">
           Log out

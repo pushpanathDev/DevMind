@@ -11,34 +11,37 @@ const config: Config = {
     extend: {
       colors: {
         dm: {
-          base:     "#0a0b0d",
-          surface:  "#111316",
-          elevated: "#15181c",
-          /** Side panels that show code. */
-          panel:    "#0d0f11",
-          border:   "#1d2126",
-          "border-strong": "#2a2f36",
+          base:     "#0a0b0e",
+          surface:  "#12151a",
+          elevated: "#1a1e26",
+          /** The left side of the chat. */
+          chat:     "#0c0e12",
+          /** The right side of the chat and other places that show code. */
+          panel:    "#0e1015",
+          /** The chosen answer mode, and grey bars that stand for code. */
+          raised:   "#262c37",
+          border:   "#1f242c",
+          "border-strong": "#2a2f39",
           /** Border of buttons on a dark background. */
-          control:  "#3a4149",
-          /** The question of the reader. */
-          bubble:   "#1c212a",
-          /** Only for citations, highlighted code lines and focus rings. */
+          control:  "#3a414d",
+          /** Citations, highlighted code lines, focus rings, and dots of something at work. */
           accent:   "#8cc8ff",
-          /** Signs that something is ready or at work. */
-          teal:     "#2ed6c8",
-          blue:     "#548cff",
           /** Also the main buttons, with dm-base as their text. */
           "text-1": "#eceef2",
-          "text-2": "#a9aeb5",
-          "text-3": "#8a9098",
-          code:     "#c9cdd1",
-          "code-keyword": "#f2a592",
-          "code-string":  "#86d9cf",
+          "text-2": "#a9afba",
+          "text-3": "#8f96a1",
+          code:     "#c4c9d2",
+          "code-keyword": "#d5b3ee",
+          "code-string":  "#e6c08a",
         },
       },
       spacing: {
         /** Left and right padding of a page. */
         page: "clamp(18px, 3.4vw, 52px)",
+      },
+      maxWidth: {
+        /** Longer lines of text are hard to read. */
+        line: "1100px",
       },
       fontFamily: {
         sans: ["var(--font-sans)", "system-ui", "sans-serif"],
@@ -46,17 +49,15 @@ const config: Config = {
         mono: [["var(--font-mono)", "monospace"], { fontFeatureSettings: '"liga" 0, "calt" 0' }],
       },
       backgroundImage: {
-        "glow-login":
-          "radial-gradient(80% 70% at 100% 0%, rgba(84,140,255,.24), rgba(84,140,255,0) 70%), radial-gradient(70% 60% at 20% 100%, rgba(46,214,200,.16), rgba(46,214,200,0) 70%), radial-gradient(45% 40% at 85% 100%, rgba(255,138,110,.09), rgba(255,138,110,0) 70%)",
-        "glow-example":
-          "radial-gradient(90% 70% at 100% 0%, rgba(84,140,255,.26), rgba(84,140,255,0) 70%), radial-gradient(80% 60% at 60% 100%, rgba(46,214,200,.17), rgba(46,214,200,0) 70%), radial-gradient(45% 40% at 0% 100%, rgba(255,138,110,.09), rgba(255,138,110,0) 70%)",
+        "glow-demo":
+          "radial-gradient(75% 70% at 100% 0%, rgba(84,140,255,.34), rgba(84,140,255,0) 70%), radial-gradient(60% 60% at 0% 100%, rgba(255,138,110,.22), rgba(255,138,110,0) 70%), radial-gradient(50% 50% at 45% 110%, rgba(214,96,140,.2), rgba(214,96,140,0) 70%)",
         "glow-reading":
-          "radial-gradient(60% 55% at 100% 100%, rgba(46,214,200,.14), rgba(46,214,200,0) 70%), radial-gradient(50% 50% at 85% 0%, rgba(84,140,255,.17), rgba(84,140,255,0) 70%), radial-gradient(40% 40% at 0% 100%, rgba(255,138,110,.07), rgba(255,138,110,0) 70%)",
+          "radial-gradient(50% 50% at 85% 0%, rgba(84,140,255,.17), rgba(84,140,255,0) 70%), radial-gradient(60% 55% at 0% 100%, rgba(255,138,110,.12), rgba(255,138,110,0) 70%), radial-gradient(45% 45% at 60% 110%, rgba(214,96,140,.1), rgba(214,96,140,0) 70%)",
         "glow-main":
-          "radial-gradient(60% 50% at 100% 0%, rgba(84,140,255,.13), rgba(84,140,255,0) 70%), radial-gradient(55% 45% at 0% 100%, rgba(46,214,200,.09), rgba(46,214,200,0) 70%), radial-gradient(40% 35% at 100% 100%, rgba(255,138,110,.06), rgba(255,138,110,0) 70%)",
-        "found-lines": "linear-gradient(90deg, rgba(140,200,255,.2), rgba(46,214,200,.07))",
+          "radial-gradient(70% 46% at 78% 0%, rgba(84,140,255,.16), rgba(84,140,255,0) 70%), radial-gradient(50% 34% at 0% 100%, rgba(255,138,110,.08), rgba(255,138,110,0) 70%)",
+        "found-lines": "linear-gradient(90deg, rgba(140,200,255,.2), rgba(140,200,255,.06))",
         "beam": "linear-gradient(180deg, rgba(140,200,255,0), rgba(140,200,255,.16))",
-        "sweep": "linear-gradient(90deg, rgba(84,140,255,0), rgba(84,140,255,.2) 45%, rgba(46,214,200,.1) 75%, rgba(46,214,200,0))",
+        "sweep": "linear-gradient(90deg, rgba(84,140,255,0), rgba(84,140,255,.2) 50%, rgba(84,140,255,0))",
       },
       boxShadow: {
         "modal": "0 24px 48px rgba(0,0,0,0.5)",
@@ -108,14 +109,14 @@ const config: Config = {
           from: { transform: "translateX(-100%)" },
           to:   { transform: "translateX(100%)" },
         },
-        /* Over the whole stage, which is 222px high. */
+        /* The beam is the lower edge of a layer that is as high as the stage. */
         "beam": {
-          "0%":       { transform: "translateY(-40px)", opacity: "1" },
+          "0%":       { transform: "translateY(-100%)", opacity: "1" },
           "90%":      { opacity: "1" },
-          "100%":     { transform: "translateY(222px)", opacity: "0" },
+          "100%":     { transform: "translateY(40px)", opacity: "0" },
         },
         "code-in": {
-          "0%":   { transform: "translateY(202px)" },
+          "0%":   { transform: "translateY(204px)" },
           "70%":  { transform: "translateY(-14px)" },
           "100%": { transform: "translateY(0)" },
         },

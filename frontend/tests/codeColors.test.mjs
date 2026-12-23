@@ -18,7 +18,9 @@ test("keywords, strings and comments are found", () => {
 
 test("a docstring and a block comment run over many lines", () => {
   const python = colorCode(['"""First', "if this", 'last."""', "if x:"], "python");
-  assert.deepEqual(python.map(marks), [['string:"""First'], ["string:if this"], ['string:last."""'], ["keyword:if"]]);
+  assert.deepEqual(python.map(marks), [['comment:"""First'], ["comment:if this"], ['comment:last."""'], ["keyword:if"]]);
+  assert.deepEqual(marks(colorCode(["x = '''One'''"], "python")[0]), ["comment:'''One'''"]);
+  assert.deepEqual(marks(colorCode(["x = `one`"], "typescript")[0]), ["string:`one`"]);
   const script = colorCode(["a /* one", "two */ return"], "java");
   assert.deepEqual(script.map(marks), [["comment:/* one"], ["comment:two */", "keyword:return"]]);
 });

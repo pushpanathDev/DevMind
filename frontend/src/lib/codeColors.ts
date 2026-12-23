@@ -61,7 +61,8 @@ export function colorCode(lines: string[], language: string): CodePart[][] {
       done = end;
     };
     const addBlock = (from: number) => {
-      const kind = blockEnd === "*/" ? "comment" : "string";
+      // A docstring reads like a comment. Only a template string is a string.
+      const kind = blockEnd === "`" ? "string" : "comment";
       const end = line.indexOf(blockEnd!, from);
       add(kind, end < 0 ? line.length : end + blockEnd!.length);
       if (end >= 0) blockEnd = null;

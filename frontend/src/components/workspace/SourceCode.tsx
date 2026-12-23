@@ -36,14 +36,14 @@ export function SourceCode({ chunk, highlight }: { chunk: ContextChunk; highligh
   }, [chunk, firstHit]);
 
   return (
-    <div ref={boxRef} tabIndex={0} aria-label="Code of this source" role="region" className="relative min-h-0 flex-1 overflow-auto py-2.5 font-mono text-[13.5px] leading-[1.7] -outline-offset-2">
+    <div ref={boxRef} tabIndex={0} aria-label="Code of this source" role="region" className="relative min-h-0 flex-1 overflow-auto py-3.5 font-mono text-[13.5px] leading-[1.8] -outline-offset-2">
       {lines.map((line, index) => (
         <div
           key={index}
           ref={index === firstHit ? firstHitRef : undefined}
-          className={`flex w-max min-w-full gap-4 pl-2.5 pr-5 ${rowClass(line.number)}`}
+          className={`flex w-max min-w-full gap-[18px] pl-2 pr-[22px] ${rowClass(line.number)}`}
         >
-          <span className="w-[42px] flex-shrink-0 select-none text-right text-dm-text-3">{line.number}</span>
+          <span className="w-9 flex-shrink-0 select-none text-right text-dm-text-3">{line.number}</span>
           <span className={`whitespace-pre ${line.number === null ? "text-dm-text-3" : ""}`}>
             {colored[index].map((part, at) => (
               <span key={at} className={KIND_CLASS[part.kind]}>{part.text}</span>

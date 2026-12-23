@@ -8,7 +8,6 @@ interface Props {
   button: React.ReactNode;
   /** The name of a button that shows only an icon. */
   label?: string;
-  title?: string;
   buttonClass: string;
   /** Place and size of the panel. */
   panelClass: string;
@@ -16,7 +15,7 @@ interface Props {
 }
 
 /** A button with a small panel. Escape, a click outside or leaving with Tab closes the panel. */
-export function Popover({ buttonRef, button, label, title, buttonClass, panelClass, children }: Props) {
+export function Popover({ buttonRef, button, label, buttonClass, panelClass, children }: Props) {
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -51,7 +50,6 @@ export function Popover({ buttonRef, button, label, title, buttonClass, panelCla
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-label={label}
-        title={title}
         className={buttonClass}
       >
         {button}

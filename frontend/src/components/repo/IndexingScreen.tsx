@@ -26,7 +26,7 @@ type StepState = "Done" | "Working" | "Waiting" | "–";
 function StepRow({ name, detail, state }: { name: string; detail: string; state: StepState }) {
   const working = state === "Working";
   const reached = working || state === "Done";
-  const stateColor = working ? "text-dm-teal" : reached ? "text-dm-text-1" : "text-dm-text-3";
+  const stateColor = working ? "text-dm-accent" : reached ? "text-dm-text-1" : "text-dm-text-3";
 
   return (
     <li

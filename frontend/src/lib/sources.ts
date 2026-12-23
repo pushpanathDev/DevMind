@@ -1,4 +1,4 @@
-import type { ContextChunk } from "./types";
+import type { ChatMessage, ContextChunk } from "./types";
 
 export interface LineRange {
   start: number;
@@ -96,6 +96,54 @@ export function findSource(contexts: ContextChunk[], citation: Citation): number
     }
   });
   return best;
+}
+
+/** Inline code, which can hold brackets of its own, or [file:10-45]. */
+const CODE_OR_CITATION = /`[^`]+`|\[([^\]\n]+?:\d+-\d+)\]/g;
+
+/** The first citation in the text that has a source, else the first source. Null without sources. */
+export function firstSource(answer: ChatMessage): SourceSelection | null {
+  const contexts = answer.contexts ?? [];
+  if (contexts.length === 0) return null;
+  for (const match of answer.content.matchAll(CODE_OR_CITATION)) {
+    const citation = match[1] ? parseCitation(match[1]) : null;
+    if (!citation) continue;
+    const index = findSource(contexts, citation);
+    if (index >= 0) return { answerId: answer.id, index, lines: citation.lines };
+  }
+  return { answerId: answer.id, index: 0, lines: null };
+}
+
+/** What the right side shows. */
+export type SideView =
+  | { kind: "files" }
+  /** contexts are the sources of the answer. A retry empties the answer while its code is still shown. */
+  | { kind: "code"; source: SourceSelection; contexts: ContextChunk[] };
+
+/** What the reader opened, and whether the right side had its own column then. */
+export interface SidePick {
+  view: SideView;
+  wide: boolean;
+}
+
+/**
+ * The view of the right side, or null when a small screen shows none.
+ * answer is the latest one. before is what was shown when its question was asked.
+ */
+export function chooseSideView(
+  answer: ChatMessage | null,
+  pick: SidePick | null,
+  before: SideView,
+  wide: boolean,
+): SideView | null {
+  // A pick from the other layout does not count: a smaller window must not open a panel by itself.
+  if (pick && pick.wide === wide) return pick.view;
+  if (!wide) return null;
+  if (answer?.role === "assistant" && answer.content) {
+    const source = firstSource(answer);
+    if (source) return { kind: "code", source, contexts: answer.contexts ?? [] };
+  }
+  return before;
 }
 
 /** How a source was found, in plain words. */

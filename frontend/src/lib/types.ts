@@ -14,6 +14,15 @@ export interface Repo {
   error: string;
   created_at: string | null;
   updated_at: string | null;
+  /** Filled only in the list of repos. */
+  last_chat_title: string | null;
+}
+
+export interface RepoFile {
+  path: string;
+  /** The first few functions and classes of the file. */
+  symbols: string[];
+  symbol_count: number;
 }
 
 export interface User {
