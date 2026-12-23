@@ -1,4 +1,4 @@
-"""Pinning: add chunks for named symbols, used constants and overview docs to the results."""
+"""Pinning: add chunks for named symbols, their callers, used constants and overview docs to the results."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import re
 
 from ..domain import RetrievedChunk, classify_chunk_type
 from . import hybrid
+from .chunk_cut import cut_around, shows_line, smallest_chunk
 
 logger = logging.getLogger("devmind.query")
 
@@ -42,6 +43,84 @@ def named_symbols(question: str) -> list[str]:
         if name not in names:
             names.append(name)
     return names
+
+
+# ─── Callers: "what calls X", "who uses X", "where is X called", "callers of X" ──
+_CALLED_NAME = r"(?P<the>the\s+)?(?!(?:it|this|that|them)\b)`?(?P<name>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?:\(\))?`?"
+_CALLER_QUESTION_RES = (
+    re.compile(r"\b(?:who|what|which)\s+(?:(?:code|functions?|methods?|classes|files|places)\s+)?"
+               r"(?:calls?|uses?)\s+" + _CALLED_NAME, re.IGNORECASE),
+    re.compile(r"\bcallers\s+of\s+" + _CALLED_NAME, re.IGNORECASE),
+    re.compile(r"\bwhere\s+(?:is|are)\s+" + _CALLED_NAME
+               + r"(?=(?:\s+(?:function|method|class))?\s+(?:called|used)\b)", re.IGNORECASE),
+)
+# A plain word ("who calls render?") counts as a name only in front of one of these.
+_KIND_WORD_RE = re.compile(r"\s+(?:function|method|class)\b")
+_NAME_END_RE = re.compile(r"\s*(?:$|[?.,;:!)]|(?:and|or|in|from|called|used|function|method|class)\b)")
+_MAX_CALLER_PLACES = 8
+_LINES_AFTER_CALL = 25     # the result is often used well after the call
+
+
+def called_name(question: str) -> str:
+    """The function whose callers the question asks for, or ""."""
+    for pattern in _CALLER_QUESTION_RES:
+        m = pattern.search(question)
+        if not m:
+            continue
+        end = _KIND_WORD_RE if m.group("the") else _NAME_END_RE
+        if m.group("name") in named_symbols(question) or end.match(question, m.end()):
+            return m.group("name")
+    return ""
+
+
+def focus_names(question: str) -> list[str]:
+    """The code names in the question as they appear in code: Class.method -> method."""
+    names = []
+    for name in named_symbols(question) + [called_name(question)]:
+        bare = name.rsplit(".", 1)[-1]
+        if len(bare) >= 3 and bare not in names:
+            names.append(bare)
+    return names
+
+
+def add_callers(repo_id: str, question: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
+    """Questions about the callers of a function: append the calls that no chunk shows yet."""
+    from ..services import graph_service, symbol_lookup
+
+    name = called_name(question)
+    if not name:
+        return chunks
+    records = symbol_lookup._load_records(repo_id)
+    in_source = []
+    in_tests = []
+    for edge in graph_service.callers(repo_id, name):
+        if edge["edge_type"] != "call":
+            continue
+        rec = smallest_chunk(records, edge["caller_file"], edge["line"])
+        if rec is None:
+            continue
+        place = (edge["caller_file"], edge["line"], rec)
+        if rec["chunk_type"] == "test" or "tests" in edge["caller_file"].split("/"):
+            in_tests.append(place)
+        else:
+            in_source.append(place)
+    in_source.sort(key=lambda place: place[:2])
+    in_tests.sort(key=lambda place: place[:2])
+
+    score = min((c.score for c in chunks), default=0.0) - 0.01
+    added = []
+    for path, line, rec in in_source + in_tests:
+        piece, text = cut_around(rec, line, "callgraph", _LINES_AFTER_CALL)
+        shown = False
+        for c in chunks + added:
+            if shows_line(c, path, line, text):
+                shown = True
+        if not shown and len(added) < _MAX_CALLER_PLACES:
+            piece.score = score
+            if (path, line, rec) in in_source:
+                piece.sources.append("caller")      # shown in full, before the tests
+            added.append(piece)
+    return chunks + added
 
 
 def _symbol_base(record: dict) -> str:

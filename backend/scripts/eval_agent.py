@@ -1,9 +1,9 @@
 """Agent against plain RAG on the multi-hop questions.
 
 For each question the normal retrieval runs once. Plain RAG answers from those
-chunks; the agent starts from them, follows the code, and answers from what it
-returns. Both answers use the same model and prompt; the agent's answer always gets
-the longer output limit (deep_mode). Results are saved after every question and
+chunks, plus the callers a "what calls X" question asks for; the agent starts from them, follows the code, and answers from what it
+returns. The chunks, the focus names and the final text come from the same functions as
+in the app; an answer from chunks that the agent changed gets the longer output limit (deep_mode). Results are saved after every question and
 saved ids are skipped, so the run can be split in batches.
 An agent run that ends in rate_limited is saved too, with the chunks it returned.
 
@@ -76,24 +76,27 @@ def shown_chunks(question: str, contexts: list, deep: bool) -> list:
     """The chunks that the real answer prompt shows."""
     from app.config import get_settings
     from app.llm.context import _build_messages
+    from app.retrieval.pinning import focus_names
 
-    messages, _ = _build_messages(question, contexts, False, get_settings(), deep_mode=deep)
+    messages, _ = _build_messages(question, contexts, False, get_settings(), deep_mode=deep,
+                                  focus=focus_names(question))
     return contexts[:messages[-1]["content"].count("\n=== END SOURCE ")]
 
 
-async def write_answer(question: str, contexts: list, deep: bool) -> tuple[str, float]:
+async def write_answer(repo_id: str, question: str, contexts: list, deep: bool) -> tuple[str, float]:
     """One answer from the normal answer path, and its seconds without the pause."""
     from app.llm import groq_client
-    from app.llm.citations import fix_citations
-    from app.llm.context import context_sources
+    from app.retrieval.pinning import focus_names
+    from app.services import query_service
 
     await asyncio.sleep(PAUSE_S)
     started = time.monotonic()
     parts = []
-    async for token in groq_client.astream_answer(question, contexts, deep_mode=deep):
+    async for token in groq_client.astream_answer(question, contexts, deep_mode=deep,
+                                                  focus=focus_names(question)):
         parts.append(token)
-    text = fix_citations("".join(parts), context_sources(contexts))
-    return text, time.monotonic() - started
+    seconds = time.monotonic() - started
+    return query_service.final_text("".join(parts), contexts, repo_id), seconds
 
 
 def side_record(item: dict, shown: list, answer: str, seconds: float) -> dict:
@@ -172,15 +175,17 @@ async def main() -> None:
         result = graph.run_agent(repo_id, question, initial)
         agent_s = time.monotonic() - started
 
+        rag_contexts, rag_deep = query_service.answer_contexts(repo_id, question, initial, initial, deep)
+        agent_contexts, agent_deep = query_service.answer_contexts(repo_id, question, initial, result.contexts, deep)
         try:
-            rag_answer, rag_answer_s = await write_answer(question, initial, deep)
-            agent_answer, agent_answer_s = await write_answer(question, result.contexts, True)
+            rag_answer, rag_answer_s = await write_answer(repo_id, question, rag_contexts, rag_deep)
+            agent_answer, agent_answer_s = await write_answer(repo_id, question, agent_contexts, agent_deep)
         except (PoolExhaustedError, groq.RateLimitError) as exc:
             print(f"STOPPED at {item['id']}: Groq rate limit ({type(exc).__name__}), not saved")
             break
 
-        rag = side_record(item, shown_chunks(question, initial, deep), rag_answer, retrieval_s + rag_answer_s)
-        agent = side_record(item, shown_chunks(question, result.contexts, True), agent_answer,
+        rag = side_record(item, shown_chunks(question, rag_contexts, rag_deep), rag_answer, retrieval_s + rag_answer_s)
+        agent = side_record(item, shown_chunks(question, agent_contexts, agent_deep), agent_answer,
                             retrieval_s + agent_s + agent_answer_s)
         added = []
         for f in agent["files"]:

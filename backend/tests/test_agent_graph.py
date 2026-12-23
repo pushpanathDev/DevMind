@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.domain import RetrievedChunk
 from app.llm import groq_client
 from app.retrieval import chunk_store
+from app.retrieval.chunk_cut import cut_around
 
 APP = "src/app.py"
 UTIL = "src/util.py"
@@ -64,6 +65,9 @@ def _places(chunks):
     return places
 
 
+PREVIEW = [{"file": UTIL, "line": 22, "text": "    preview text"}]
+
+
 @pytest.fixture
 def run(monkeypatch):
     """run(replies, initial) -> (result, model calls, queries that reached search).
@@ -75,7 +79,7 @@ def run(monkeypatch):
 
     def fake_search(repo_id, query):
         queries.append((repo_id, query))
-        return f"EXACT MATCHES: 1\n{UTIL}:22  {query}\n\nCLOSEST BY MEANING:\n{UTIL}:30-39  load\ndef load():"
+        return f"EXACT MATCHES: 1\n{UTIL}:22  {query}\n\nCLOSEST BY MEANING:\n{UTIL}:30-39  load\ndef load():", PREVIEW
 
     monkeypatch.setattr(tools, "search", fake_search)
 
@@ -122,10 +126,21 @@ def test_the_second_planner_call_sees_the_first_result_and_the_note(run):
 ])
 def test_each_action_runs_its_tool(run, monkeypatch, reply, arguments):
     calls = []
-    monkeypatch.setattr(tools, reply["action"], lambda *args: calls.append(args) or "nothing")
+    monkeypatch.setattr(tools, reply["action"], lambda *args: calls.append(args) or ("nothing", []))
     result, _, _ = run([reply, DONE, _picks()], _initial(1))
     assert calls == [("r", *arguments)]
     assert result.steps[0]["action"] == reply["action"]
+
+
+def test_the_preview_goes_to_the_user_only(run, monkeypatch):
+    seen = []
+    run_agent = graph.run_agent
+    monkeypatch.setattr(graph, "run_agent", lambda *args: run_agent(*args, seen.append))
+    result, sent, _ = run([_next("search", "x"), _next("search", "x"), DONE, _picks(1)], _initial(1))
+    assert [seen[0]["preview"], seen[1]["preview"]] == [PREVIEW, []]      # the second call is a repeat
+    assert "preview" not in result.steps[0]
+    for _, user, _ in sent:
+        assert "preview text" not in user
 
 
 def test_no_step_returns_the_initial_chunks(run):
@@ -163,7 +178,7 @@ def test_stops_on_timeout_and_still_selects(run, monkeypatch):
 
     def slow_lines(repo_id, path, line_start, line_end):
         clock.now += graph.AGENT_TIMEOUT_S
-        return f"{UTIL}:30-39\n30: def load():"
+        return f"{UTIL}:30-39\n30: def load():", []
 
     monkeypatch.setattr(tools, "read_lines", slow_lines)
     result, _, _ = run([_next("read_lines", path=UTIL, line_start=30, line_end=39), _picks(2)], _initial(1))
@@ -227,6 +242,22 @@ def test_a_failed_select_returns_the_initial_chunks(run, reason):
     assert (result.stopped, result.contexts) == (reason, initial)
 
 
+def test_a_picked_cut_inside_another_chosen_chunk_gives_way_to_it(run, monkeypatch):
+    long = RetrievedChunk.from_record(RECORDS[5], source="dense")      # 300 lines: hits get their own cut
+    monkeypatch.setattr(tools, "search", lambda repo_id, query: (f"{UTIL}:250  x\n{UTIL}:350  x", []))
+    # Entry 9 is the long chunk, 10 and 11 are the cuts.
+    result, sent, _ = run([_next("search", "x"), DONE, _picks(10, 1, 9, 11)], _initial(8) + [long])
+    assert "10. src/util.py:240-260" in sent[2][1] and "11. src/util.py:340-360" in sent[2][1]
+    assert _places(result.contexts)[:3] == [f"{UTIL}:101-400", "src/f0.py:1-5", "src/f1.py:1-5"]
+    assert len(result.contexts) == graph.MIN_CONTEXTS
+    # The same when the long chunk only comes in while the picks are filled up.
+    result, _, _ = run([_next("search", "x"), DONE, _picks(3, 2)], [long] + _initial(1))
+    assert _places(result.contexts) == [f"{UTIL}:101-400", "src/f0.py:1-5"]
+    # Without the long chunk both cuts stay.
+    result, _, _ = run([_next("search", "x"), DONE, _picks(10, 9)], _initial(8))
+    assert _places(result.contexts)[:2] == [f"{UTIL}:340-360", f"{UTIL}:240-260"]
+
+
 # ─── Candidates ────────────────────────────────────────────────────────────────
 
 def _found(monkeypatch, *results, initial=()):
@@ -255,11 +286,11 @@ def test_candidates_come_from_every_result_format(monkeypatch):
 
 
 def test_a_single_line_hit_is_cut_around_the_line(monkeypatch):
-    chunk, hit = graph._cut(RECORDS[5], 250)
+    chunk, hit = cut_around(RECORDS[5], 250, "agent")
     lines = chunk.code.split("\n")
     assert (chunk.start_line, chunk.end_line, len(lines), hit) == (240, 260, 21, "x149 = 149")
     assert (lines[0], lines[10], lines[20]) == ("    x139 = 139", "    x149 = 149", "    x159 = 159")
-    first, _ = graph._cut(RECORDS[5], 103)          # never outside the stored chunk
+    first, _ = cut_around(RECORDS[5], 103, "agent")          # never outside the stored chunk
     assert (first.start_line, first.end_line) == (101, 113)
     assert _found(monkeypatch, ("callers_of", f"{UTIL}:250  long  x")) == ([f"{UTIL}:240-260"], ["line 250: x149 = 149"])
 
@@ -267,9 +298,10 @@ def test_a_single_line_hit_is_cut_around_the_line(monkeypatch):
 def test_a_cut_marks_an_inner_definition_stored_elsewhere():
     outer = dict(RECORDS[5], start_line=1, end_line=52, code=(
         "def outer():\n    ... [lines 2-3: inner, indexed separately]\n    inner()\n    return 2"))
-    chunk, hit = graph._cut(outer, 4)
+    chunk, hit = cut_around(outer, 4, "agent")
     assert (chunk.start_line, chunk.end_line, hit) == (1, 5, "inner()")
-    assert chunk.code == "def outer():\n...\n    inner()\n    return 2"
+    assert chunk.code == (
+        "def outer():\n    ... [lines 2-3: inner definition, indexed separately]\n    inner()\n    return 2")
 
 
 def test_a_hit_inside_a_listed_chunk_marks_that_chunk(monkeypatch):

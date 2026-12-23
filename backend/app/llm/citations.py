@@ -166,3 +166,84 @@ def flag_unknown_files(text: str, known_files: set[str]) -> str:
     return "".join(out) + text[pos:]
 
 
+# ─── Final text: code blocks are left alone ───────────────────────────────────
+
+_FENCE_RE = re.compile(r"^\s*(?:(?:[-*+>]|\d+\.)\s+)*(`{3,}|~{3,})[^`]*$")
+_INLINE_CODE_RE = re.compile(r"(`+[^`]*`+)")
+_BR_RE = re.compile(r"\s*<br\s*/?>\s*", re.I)
+_RANGE_RE = re.compile(r"(?<![\w./@+-])([\w.@+-][\w./@+-]*):(\d+)(?:\s*[-–]\s*(\d+))?(?![\w:.]*\d)")
+
+
+def _change_prose(text: str, change) -> str:
+    """Apply change(line) to every line outside fenced code blocks."""
+    out = []
+    fence = ""
+    for line in text.split("\n"):
+        m = _FENCE_RE.match(line)
+        if fence:
+            if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+                fence = ""
+        elif m:
+            fence = m.group(1)
+        else:
+            line = change(line)
+        out.append(line)
+    return "\n".join(out)
+
+
+def remove_br(text: str) -> str:
+    """<br> becomes a space in a table row and a new line elsewhere; code is left alone."""
+    def change(line: str) -> str:
+        new = " " if line.lstrip().startswith("|") else "\n"
+        parts = _INLINE_CODE_RE.split(line)
+        for i in range(0, len(parts), 2):      # the odd parts are inline code
+            parts[i] = _BR_RE.sub(new, parts[i])
+        return "".join(parts)
+
+    return _change_prose(text, change)
+
+
+def _fit_range(shown: list[tuple[int, int]], first: int, last: int) -> tuple[int, int]:
+    """The cited lines cut to the lines shown, or the nearest shown range when none was shown."""
+    joined: list[tuple[int, int]] = []         # chunks that overlap or touch count as one range
+    for start, end in sorted(shown):
+        if joined and start <= joined[-1][1] + 1:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
+        else:
+            joined.append((start, end))
+    best = None
+    for start, end in joined:
+        a, b = max(first, start), min(last, end)
+        if a <= b and (best is None or b - a > best[1] - best[0]):
+            best = (a, b)
+    if best:
+        return best
+    return min(shown, key=lambda r: max(r[0] - last, first - r[1]))
+
+
+def fit_citations(text: str, sources: list[list[Source]]) -> str:
+    """Move cited lines that the model was not shown to the lines it was shown of that file."""
+    by_file: dict[str, list[tuple[int, int]]] = {}
+    for group in sources:
+        for path, start, end in group:
+            by_file.setdefault(path, []).append((start, end))
+
+    def fit(m: re.Match) -> str:
+        path = m.group(1)
+        files = []
+        for shown in by_file:
+            # The model may drop the first folders of a path or put one in front.
+            if shown == path or shown.endswith("/" + path) or path.endswith("/" + shown):
+                files.append(shown)
+        if path in by_file:
+            files = [path]
+        if len(files) != 1:       # not shown, or a short name that fits several files
+            return m.group(0)
+        first = int(m.group(2))
+        last = max(first, int(m.group(3) or first))
+        first, last = _fit_range(by_file[files[0]], first, last)
+        if len(path) > len(files[0]):
+            path = files[0]
+        return f"{path}:{first}-{last}"
+
+    return _change_prose(text, lambda line: _RANGE_RE.sub(fit, line))

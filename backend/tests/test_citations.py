@@ -7,7 +7,9 @@ from types import SimpleNamespace
 
 from app.domain import RetrievedChunk
 from app.llm import context, groq_client
-from app.llm.citations import fix_citations
+import pytest
+
+from app.llm.citations import fit_citations, fix_citations, remove_br
 from app.retrieval import chunk_store
 from app.services import query_service
 
@@ -192,3 +194,38 @@ def test_shortened_path_is_flagged_when_no_or_many_files_match():
     assert "(not found in this repo)" in flag_unknown_files("see libs/other/util.py", known)
 
 
+# ─── Final text ────────────────────────────────────────────────────────────────
+
+SHOWN = [[("src/a.py", 100, 150)], [("src/a.py", 300, 340)], [("src/b/util.py", 10, 20)], [("lib/util.py", 1, 5)],
+         [("docs/x.rst", 1, 60)], [("docs/x.rst", 51, 110)]]
+
+
+@pytest.mark.parametrize("cited, fitted", [
+    ("[src/a.py:110-115]", "[src/a.py:110-115]"),        # inside
+    ("[src/a.py:140-170]", "[src/a.py:140-150]"),        # sticks out
+    ("[src/a.py:90-400]", "[src/a.py:100-150]"),         # the larger overlap
+    ("[src/a.py:200-210]", "[src/a.py:100-150]"),        # nearest
+    ("[src/a.py:290-295]", "[src/a.py:300-340]"),
+    ("[a.py:900-910]", "[a.py:300-340]"),                # short name of one shown file
+    ("[src/docs/x.rst:5-9]", "[docs/x.rst:5-9]"),        # a folder that does not exist
+    ("[util.py:900-910]", "[util.py:900-910]"),          # fits two files
+    ("[src/other.py:1-9]", "[src/other.py:1-9]"),        # not shown
+    ("[docs/x.rst:40-80]", "[docs/x.rst:40-80]"),        # two chunks that overlap
+    ("[src/a.py:105]", "[src/a.py:105-105]"),
+    ("`src/a.py:200-210`", "`src/a.py:100-150`"),
+])
+def test_citations_are_fitted_to_the_shown_lines(cited, fitted):
+    assert fit_citations(f"See {cited}.", SHOWN) == f"See {fitted}."
+
+
+def test_citations_in_code_blocks_are_left_alone():
+    text = "```\nsrc/a.py:200-210\n```\n[src/a.py:200-210]"
+    assert fit_citations(text, SHOWN) == "```\nsrc/a.py:200-210\n```\n[src/a.py:100-150]"
+
+
+def test_br_is_removed_outside_code():
+    assert remove_br("| a | one<br>two <br/> three |") == "| a | one two three |"
+    assert remove_br("one<BR />two") == "one\ntwo"
+    assert remove_br("use `<br>` here<br>now") == "use `<br>` here\nnow"
+    block = "```html\n<p>a<br>b</p>\n| a<br>b |\n```"
+    assert remove_br(block + "\nx<br>y") == block + "\nx\ny"

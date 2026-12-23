@@ -16,7 +16,9 @@ from ..llm.groq_client import _is_rate_limit_error, _retry_after_seconds
 from ..llm.context import context_sources
 from ..retrieval import embedder, hybrid, query_rewriter
 from ..retrieval.flow import expand_flow_start
-from ..retrieval.pinning import add_used_constants, pin_named_symbols, pin_overview_docs
+from ..retrieval.pinning import (
+    add_callers, add_used_constants, focus_names, pin_named_symbols, pin_overview_docs,
+)
 from ..retrieval.question_kind import (
     is_backend_implementation_question,
     is_deep_question,
@@ -26,7 +28,7 @@ from ..retrieval.question_kind import (
 from ..retrieval.confidence import compute_confidence, confidence_label, says_not_in_sources
 from ..retrieval.stitcher import stitch_context
 from . import symbol_lookup
-from ..llm.citations import fix_citations, flag_unknown_files
+from ..llm.citations import fit_citations, fix_citations, flag_unknown_files, remove_br
 from ..user_errors import friendly_error
 
 logger = logging.getLogger("devmind.query")
@@ -399,7 +401,7 @@ def _run_agent(repo_id: str, question: str, contexts: list[RetrievedChunk], on_s
 
 
 def _step_event(number: int, step: dict) -> dict:
-    """The event for one finished tool call: what was looked up and one line on what was found."""
+    """The event for one finished tool call: what was looked up, one line on what was found and a preview."""
     arguments = step["arguments"]
     if step["action"] == "read_lines":
         detail = f"{arguments['path']}:{arguments['line_start']}-{arguments['line_end']}"
@@ -409,11 +411,14 @@ def _step_event(number: int, step: dict) -> dict:
     if found.startswith("EXACT MATCHES: "):
         count = found.removeprefix("EXACT MATCHES: ")
         found = f"{count} exact match" if count == "1" else f"{count} exact matches"
+    elif found.startswith("Not run: "):       # the planner's text for a repeated call
+        found = "Already checked"
     elif step["action"] in ("find_symbol", "callers_of"):
         found = found.split("  ")[0]      # the location, without the symbol and the code
     return {
         "type": "agent_step", "number": number, "action": step["action"],
         "detail": detail[:_STEP_TEXT_CHARS], "found": found[:_STEP_TEXT_CHARS], "seconds": step["seconds"],
+        "preview": step["preview"],
     }
 
 
@@ -466,16 +471,31 @@ async def _agent_events(repo_id: str, question: str, contexts: list[RetrievedChu
     yield {"type": "agent_done", "stopped": stopped, "steps": steps, "seconds": seconds, "fallback": fallback}
 
 
+def answer_contexts(repo_id: str, question: str, retrieved: list[RetrievedChunk], contexts: list[RetrievedChunk],
+                    is_deep: bool) -> tuple[list[RetrievedChunk], bool]:
+    """The chunks for the answer and whether it is a deep one. contexts: what is left after the agent."""
+    if contexts != retrieved:
+        return contexts, True
+    # Normal RAG chunks: the agent looks up callers itself.
+    return add_callers(repo_id, question, contexts), is_deep
+
+
+def final_text(answer: str, contexts: list[RetrievedChunk], repo_id: str) -> str:
+    """The finished answer with its citations, file names and line breaks corrected."""
+    sources = context_sources(contexts)
+    known_files = set()
+    for record in symbol_lookup._load_records(repo_id):
+        known_files.add(record.get("file_path", ""))
+    text = flag_unknown_files(fix_citations(answer, sources), known_files)
+    return remove_br(fit_citations(text, sources))
+
+
 def _final_events(answer_text: str, sent_text: str, contexts: list[RetrievedChunk],
                   repo_id: str, confidence: float | None) -> list[dict]:
     """Return the replace and meta_update events the finished answer needs."""
     # Markers can be split across tokens, so citations are fixed on the full
     # text and sent once as a replacement (the UI and the saved message use it).
-    fixed = fix_citations(answer_text, context_sources(contexts))
-    known_files = set()
-    for record in symbol_lookup._load_records(repo_id):
-        known_files.add(record.get("file_path", ""))
-    fixed = flag_unknown_files(fixed, known_files)
+    fixed = final_text(answer_text, contexts, repo_id)
 
     events = []
     if fixed != sent_text:
@@ -556,14 +576,14 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
     # Step 3: the agent follows the code from these chunks. Overviews are answered from docs.
     is_overview = is_overview_question(question, _ensure_ready(repo_id))
     is_deep = is_deep_question(question)
+    retrieved = list(contexts)
     if mode == "agent" and not is_overview:
         t = time.perf_counter()
-        retrieved = list(contexts)
         async for event in _agent_events(repo_id, search_question, contexts):
             yield event
-        if contexts != retrieved:
-            is_deep = True
         timings["agent"] = time.perf_counter() - t
+    contexts, is_deep = await asyncio.to_thread(
+        answer_contexts, repo_id, search_question, retrieved, contexts, is_deep)
 
     # Step 4: send the sources first, so the UI can show them while the answer is written.
     meta = _meta_event(contexts, question, search_question, is_overview)
@@ -586,6 +606,7 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
             async for token in groq_client.astream_answer(
                 question, contexts, synthesis_mode=is_overview, deep_mode=is_deep,
                 conversation_history=conversation_history, repo_map=repo_map,
+                focus=focus_names(search_question),
             ):
                 if not sent:
                     timings["llm_first_token"] = time.perf_counter() - t_llm

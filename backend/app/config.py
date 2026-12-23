@@ -102,7 +102,7 @@ class Settings(BaseSettings):
     max_repos_per_user: int = 3
     max_questions_per_user_per_day: int = 30
     max_questions_per_day_total: int = 100
-    max_agent_questions_per_user_per_day: int = 5
+    max_agent_questions_per_user_per_day: int = 20
     max_agent_questions_per_day_total: int = 30
     max_indexes_per_user_per_day: int = 3
     max_indexes_per_day_total: int = 5

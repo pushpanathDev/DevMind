@@ -24,6 +24,7 @@ from ..config import get_settings
 from ..domain import RetrievedChunk
 from ..llm.groq_client import _retry_after_seconds, get_pool
 from ..retrieval import chunk_store
+from ..retrieval.chunk_cut import cut_around, keep_larger, shows_line, smallest_chunk
 from . import tools as code_tools
 
 logger = logging.getLogger("devmind.agent")
@@ -35,7 +36,6 @@ MAX_STEPS = 7             # tool calls
 AGENT_TIMEOUT_S = 60      # whole run, checked before each planner call
 FULL_RESULTS = 2          # newest tool results sent in full
 SHORT_LINES = 10          # lines kept of the older ones
-HIT_LINES = 10            # lines kept on each side of a single-line hit
 WHOLE_LINES = 80          # a hit in a listed chunk up to this long is marked on that chunk
 PREVIEW_LINES = 3         # code lines shown of a chunk in a list
 PREVIEW_CHARS = 80        # characters shown of each of them
@@ -223,13 +223,13 @@ def build_graph(repo_id: str, question: str, initial: list[RetrievedChunk], dead
         call = state["call"]
         started = time.monotonic()
         if _repeats(steps + [call]) > _repeats(steps):
-            result = "Not run: this call was already made. Choose a different one."
+            result, preview = "Not run: this call was already made. Choose a different one.", []
         else:
             tool = getattr(code_tools, call["action"])      # one of the names in PLANNER_FORMAT
-            result = tool(repo_id, *call["arguments"].values())
+            result, preview = tool(repo_id, *call["arguments"].values())
         step = dict(call, result=result, seconds=round(time.monotonic() - started, 2))
         if on_step:
-            on_step(step)
+            on_step(dict(step, preview=preview))      # only for the user: not kept in the state
         return {"steps": steps + [step]}
 
     def select(state: State) -> dict:
@@ -238,10 +238,10 @@ def build_graph(repo_id: str, question: str, initial: list[RetrievedChunk], dead
         reply, stopped = ask_model(SELECT_PROMPT, text, SELECT_FORMAT)
         if stopped:
             return {"stopped": stopped}      # the initial chunks stay
-        picked = picked_chunks(reply["numbers"], places)
+        picked = keep_larger(picked_chunks(reply["numbers"], places))
         for c in initial:
             if len(picked) < MIN_CONTEXTS and c not in picked:
-                picked.append(c)
+                picked = keep_larger(picked + [c])
         return {"contexts": picked}
 
     def next_node(state: State) -> str:
@@ -273,40 +273,6 @@ def _first_lines(code: str) -> str:
     return "\n".join(kept)
 
 
-def _smallest(records: list[dict], path: str, line: int) -> dict | None:
-    """The smallest stored chunk that holds a line."""
-    best = None
-    for rec in records:
-        if rec["file_path"] != path or not rec["start_line"] <= line <= rec["end_line"]:
-            continue
-        if best and rec["end_line"] - rec["start_line"] >= best["end_line"] - best["start_line"]:
-            continue
-        for number, _ in code_tools.chunk_lines(rec):
-            if number == line:
-                best = rec
-    return best
-
-
-def _cut(rec: dict, line: int) -> tuple[RetrievedChunk, str]:
-    """The chunk cut to HIT_LINES on each side of a line, and the text of that line."""
-    first = last = 0
-    hit = ""
-    kept = []
-    for number, text in code_tools.chunk_lines(rec):
-        if abs(number - line) > HIT_LINES:
-            continue
-        if not kept:
-            first = number
-        elif number > last + 1:     # an inner definition stored as its own chunk
-            kept.append("...")
-        if number == line:
-            hit = text.strip()
-        kept.append(text)
-        last = number
-    cut = dict(rec, start_line=first, end_line=last, code="\n".join(kept))
-    return RetrievedChunk.from_record(cut, source="agent"), hit
-
-
 def _overlapping(records: list[dict], path: str, first: int, last: int) -> list[dict]:
     """The stored chunk with exactly these lines, or every chunk that shares lines with them."""
     found = []
@@ -332,11 +298,11 @@ def _located(records: list[dict], step: dict) -> list[Place]:
         if match.group(3):
             whole = _overlapping(records, path, first, int(match.group(3)))
         else:
-            rec = _smallest(records, path, first)
+            rec = smallest_chunk(records, path, first)
             if rec is None:
                 continue
             if step["action"] != "callees_of":
-                chunk, text = _cut(rec, first)
+                chunk, text = cut_around(rec, first, "agent")
                 found.append(Place(chunk, f"line {first}: {text[:PREVIEW_CHARS]}", first, text))
                 continue
             whole = [rec]                    # the definition of a callee
@@ -350,10 +316,7 @@ def _holder(places: list[Place], hit: Place) -> Place | None:
     """The listed chunk, not longer than WHOLE_LINES, that already shows a hit line."""
     for p in places:
         c = p.chunk
-        if c.file_path != hit.chunk.file_path or not c.start_line <= hit.line <= c.end_line:
-            continue
-        # An inner definition stored elsewhere is inside the range but not in the code.
-        if c.end_line - c.start_line < WHOLE_LINES and hit.text in c.code:
+        if c.end_line - c.start_line < WHOLE_LINES and shows_line(c, hit.chunk.file_path, hit.line, hit.text):
             return p
     return None
 

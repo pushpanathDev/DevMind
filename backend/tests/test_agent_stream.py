@@ -23,13 +23,14 @@ from app.domain import RetrievedChunk
 from app.llm import groq_client
 from app.main import app
 from app.retrieval import chunk_store, query_rewriter
-from app.services import conversation_service, query_service
+from app.services import conversation_service, graph_service, query_service
 
 QUESTION = "Who calls clean in util?"
-SEARCH = {"action": "search", "arguments": {"text": "clean"}, "seconds": 0.12,
+LINE = {"file": "src/util.py", "line": 22, "text": "def clean():"}
+SEARCH = {"action": "search", "arguments": {"text": "clean"}, "seconds": 0.12, "preview": [LINE],
           "result": "EXACT MATCHES: 20\nsrc/util.py:22  def clean():\n\nCLOSEST BY MEANING:\nsecret code"}
 READ = {"action": "read_lines", "arguments": {"path": "src/util.py", "line_start": 20, "line_end": 40},
-        "seconds": 0.01, "result": "src/util.py:20-40\n20: def clean():\n21:     secret code"}
+        "seconds": 0.01, "preview": [], "result": "src/util.py:20-40\n20: def clean():\n21:     secret code"}
 
 
 def _chunk(path):
@@ -57,6 +58,7 @@ def stream(monkeypatch):
     monkeypatch.setattr(query_service, "_ensure_ready", lambda repo_id: "demo")
     monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: [])
     monkeypatch.setattr(groq_client, "astream_answer", fake_answer)
+    monkeypatch.setattr(graph_service, "callers", lambda repo_id, name: [])
 
     def ask(run_agent, question=QUESTION, mode="agent", **options):
         monkeypatch.setattr(graph, "run_agent", run_agent)
@@ -100,9 +102,9 @@ def test_agent_events_come_before_meta_and_the_answer(stream):
     events = stream.ask(_two_steps)
     assert _types(events) == ["agent_step", "agent_step", "agent_done", "meta", "token", "done"]
     assert events[0] == {"type": "agent_step", "number": 1, "action": "search", "detail": "clean",
-                         "found": "20 exact matches", "seconds": 0.12}
+                         "found": "20 exact matches", "seconds": 0.12, "preview": [LINE]}
     assert events[1] == {"type": "agent_step", "number": 2, "action": "read_lines", "detail": "src/util.py:20-40",
-                         "found": "src/util.py:20-40", "seconds": 0.01}
+                         "found": "src/util.py:20-40", "seconds": 0.01, "preview": []}
     assert (events[2]["stopped"], events[2]["steps"], events[2]["fallback"]) == ("done", 2, False)
     assert events[3]["contexts"][0]["file"] == "src/util.py"
     assert stream.answers == [{"contexts": [ADDED, FIRST], "deep": True}]
@@ -115,10 +117,14 @@ def test_agent_events_come_before_meta_and_the_answer(stream):
     ("find_symbol", "src/a.py:2-9  Box.size\ndef size():", "src/a.py:2-9"),
     ("callers_of", "src/a.py:7  run  size()", "src/a.py:7"),
     ("callees_of", "clean  src/util.py:20", "clean  src/util.py:20"),
+    ("read_lines", "Not run: this call was already made. Choose a different one.", "Already checked"),
     ("callers_of", "size was not found in the index.", "size was not found in the index."),
 ])
 def test_found_is_one_short_line(action, result, found):
-    step = {"action": action, "arguments": {"text": "n" * 300}, "result": result, "seconds": 0.1}
+    arguments = {"text": "n" * 300}
+    if action == "read_lines":
+        arguments = {"path": "n" * 300, "line_start": 1, "line_end": 2}
+    step = {"action": action, "arguments": arguments, "result": result, "seconds": 0.1, "preview": []}
     event = query_service._step_event(1, step)
     assert event["found"] == found
     assert event["detail"] == "n" * 120
