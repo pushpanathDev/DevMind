@@ -70,7 +70,7 @@ function CopyAnswerButton({ answer }: { answer: string }) {
   return (
     <button
       onClick={copyAnswer}
-      className="inline-flex items-center gap-1.5 rounded-lg border border-dm-border bg-dm-elevated px-2.5 py-1 text-[10px] font-mono text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-hover transition-colors"
+      className="inline-flex items-center gap-1.5 rounded-lg border border-dm-border bg-dm-elevated px-2.5 py-1 text-[10px] font-mono text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-strong transition-colors"
       title="Copy answer"
     >
       {copied ? (
@@ -118,14 +118,14 @@ export function MessageBubble({
         className={`relative flex-shrink-0 h-7 w-7 rounded-lg flex items-center justify-center mt-0.5
         ${
           isUser
-            ? "bg-dm-accent"
+            ? "bg-dm-elevated border border-dm-border-strong"
             : isError
               ? "bg-red-500/10 border border-red-500/20"
               : "bg-dm-elevated border border-dm-border"
         }`}
       >
         {isUser ? (
-          <User className="h-3.5 w-3.5 text-white" />
+          <User className="h-3.5 w-3.5 text-dm-text-1" />
         ) : (
           <Bot
             className={`h-3.5 w-3.5 ${isError ? "text-red-400" : "text-dm-text-3"}`}
@@ -140,7 +140,7 @@ export function MessageBubble({
         <div
           className={`rounded-2xl px-4 py-3 ${
             isUser
-              ? "rounded-tr-sm bg-dm-accent text-white text-[13px] font-medium leading-relaxed"
+              ? "rounded-tr-sm bg-dm-elevated border border-dm-border-strong text-dm-text-1 text-[13px] font-medium leading-relaxed"
               : isError
                 ? "rounded-tl-sm bg-red-500/5 border border-red-500/15 text-red-400 text-[13px]"
                 : "rounded-tl-sm bg-dm-surface border border-dm-border"
@@ -179,7 +179,7 @@ export function MessageBubble({
               {!msg.streaming && (msg.contexts?.length ?? 0) > 0 && (
                 <button
                   onClick={() => onViewContext(msg.contexts!)}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dm-border bg-dm-elevated px-2.5 py-1 text-[10px] font-mono text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-hover transition-colors"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dm-border bg-dm-elevated px-2.5 py-1 text-[10px] font-mono text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-strong transition-colors"
                 >
                   <Cpu className="h-3 w-3" />
                   View all {msg.contexts!.length} chunks
@@ -191,7 +191,7 @@ export function MessageBubble({
                 (!msg.content && msg.streaming === false)) && (
                 <button
                   onClick={onRetry}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dm-border bg-dm-elevated px-2.5 py-1 text-[10px] text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-hover transition-colors"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dm-border bg-dm-elevated px-2.5 py-1 text-[10px] text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-strong transition-colors"
                 >
                   <RefreshCw className="h-3 w-3" /> Retry response
                 </button>
@@ -221,16 +221,16 @@ export function MessageBubble({
             <>
               <p className="text-sm leading-relaxed">{msg.content}</p>
               {msg.responseInterrupted && (
-                <p className="mt-2 border-t border-white/10 pt-2 text-[11px] text-white/60">
+                <p className="mt-2 border-t border-dm-border-strong pt-2 text-[11px] text-dm-text-2">
                   Response interrupted before an answer was saved.
                 </p>
               )}
-              <div className="mt-2 flex items-center justify-end gap-1 border-t border-white/10 pt-2">
+              <div className="mt-2 flex items-center justify-end gap-1 border-t border-dm-border-strong pt-2">
                 <button
                   onClick={onRetry}
                   title="Retry question"
                   aria-label="Retry question"
-                  className="rounded-md p-1.5 text-white/60 hover:bg-white/10 hover:text-white transition-colors"
+                  className="rounded-md p-1.5 text-dm-text-2 hover:bg-dm-border-strong hover:text-dm-text-1 transition-colors"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </button>
@@ -238,9 +238,9 @@ export function MessageBubble({
                   onClick={copyQuestion}
                   title="Copy question"
                   aria-label="Copy question"
-                  className="rounded-md p-1.5 text-white/60 hover:bg-white/10 hover:text-white transition-colors"
+                  className="rounded-md p-1.5 text-dm-text-2 hover:bg-dm-border-strong hover:text-dm-text-1 transition-colors"
                 >
-                  {copiedQuestion ? <Check className="h-3.5 w-3.5 text-green-300" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedQuestion ? <Check className="h-3.5 w-3.5 text-green-400" /> : <Copy className="h-3.5 w-3.5" />}
                 </button>
               </div>
             </>

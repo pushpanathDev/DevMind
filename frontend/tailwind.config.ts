@@ -2,7 +2,6 @@ import type { Config } from "tailwindcss";
 
 const config: Config = {
   content: [
-    "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
   ],
@@ -10,51 +9,54 @@ const config: Config = {
     extend: {
       colors: {
         dm: {
-          base:     "#09090b",
-          surface:  "#111113",
-          elevated: "#19191d",
-          overlay:  "#222228",
-          border:   "#2e2e35",
-          "border-hover": "#3f3f48",
-          accent:   "#3b82f6",
-          "accent-hover": "#2563eb",
-          "accent-muted": "#1d4ed8",
-          "accent-subtle": "rgba(59,130,246,0.08)",
-          "text-1": "#ececef",
-          "text-2": "#8b8d98",
-          "text-3": "#5c5d6e",
+          base:     "#0a0b0d",
+          surface:  "#111316",
+          elevated: "#15181c",
+          /** Side panels that show code. */
+          panel:    "#0d0f11",
+          border:   "#1d2126",
+          "border-strong": "#2a2f36",
+          /** Border of buttons on a dark background. */
+          control:  "#3a4149",
+          /** Means "found" or "main action". Text on it is dm-base. */
+          accent:   "#c8ff2e",
+          "accent-subtle": "#1c220d",
+          "accent-2": "#2ee6d6",
+          "text-1": "#eceeef",
+          "text-2": "#a9aeb5",
+          "text-3": "#8a9098",
+          code:     "#c9cdd1",
         },
-        status: {
-          ready:    "#22c55e",
-          indexing: "#eab308",
-          pending:  "#71717a",
-          failed:   "#ef4444",
-        },
+      },
+      spacing: {
+        /** Left and right padding of a page. */
+        page: "clamp(18px, 3.4vw, 52px)",
       },
       fontFamily: {
-        sans: ["var(--font-inter)", "Inter", "system-ui", "-apple-system", "sans-serif"],
-        mono: ["var(--font-mono)", "JetBrains Mono", "Fira Code", "monospace"],
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        mono: ["var(--font-mono)", "monospace"],
       },
       backgroundImage: {
-        "gradient-radial": "radial-gradient(var(--tw-gradient-stops))",
-        "gradient-cta":    "linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)",
+        "glow-login":
+          "radial-gradient(80% 70% at 100% 0%, rgba(200,255,46,.22), rgba(200,255,46,0) 70%), radial-gradient(70% 60% at 20% 100%, rgba(46,230,214,.18), rgba(46,230,214,0) 70%)",
+        "glow-example":
+          "radial-gradient(90% 70% at 100% 0%, rgba(200,255,46,.24), rgba(200,255,46,0) 70%), radial-gradient(80% 60% at 60% 100%, rgba(46,230,214,.2), rgba(46,230,214,0) 70%)",
+        "glow-reading":
+          "radial-gradient(60% 55% at 100% 100%, rgba(46,230,214,.16), rgba(46,230,214,0) 70%), radial-gradient(50% 50% at 85% 0%, rgba(200,255,46,.14), rgba(200,255,46,0) 70%)",
+        "found-lines": "linear-gradient(90deg, rgba(200,255,46,.2), rgba(46,230,214,.07))",
+        "sweep": "linear-gradient(90deg, rgba(200,255,46,0), rgba(200,255,46,.2) 45%, rgba(46,230,214,.1) 75%, rgba(46,230,214,0))",
       },
       boxShadow: {
-        "xs":       "0 1px 2px rgba(0,0,0,0.4)",
-        "card":     "0 2px 8px rgba(0,0,0,0.3), 0 0 0 1px rgba(255,255,255,0.03)",
-        "card-hover": "0 4px 16px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.06)",
-        "modal":    "0 24px 48px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04)",
-        "glow-accent": "0 0 0 1px rgba(59,130,246,0.3), 0 0 20px rgba(59,130,246,0.1)",
-        "inner":    "inset 0 1px 0 rgba(255,255,255,0.02)",
+        "modal": "0 24px 48px rgba(0,0,0,0.5)",
       },
       animation: {
-        "fade-in":     "fade-in 0.3s ease-out forwards",
-        "fade-up":     "fade-up 0.4s ease-out forwards",
-        "slide-up":    "slide-up 0.3s ease-out forwards",
-        "slide-right": "slide-right 0.3s ease-out forwards",
-        "scale-in":    "scale-in 0.2s ease-out forwards",
+        "fade-in":     "fade-in 0.2s ease-out",
+        "fade-up":     "fade-up 0.3s ease-out",
+        "slide-right": "slide-right 0.3s ease-out",
+        "scale-in":    "scale-in 0.2s ease-out",
         "pulse-soft":  "pulse-soft 2.5s ease-in-out infinite",
-        "spin-slow":   "spin 8s linear infinite",
+        "find-lines":  "find-lines 7s cubic-bezier(.6,0,.2,1) infinite alternate",
+        "sweep":       "sweep 2.8s ease-in-out infinite",
       },
       keyframes: {
         "fade-in": {
@@ -63,10 +65,6 @@ const config: Config = {
         },
         "fade-up": {
           from: { opacity: "0", transform: "translateY(8px)" },
-          to:   { opacity: "1", transform: "translateY(0)" },
-        },
-        "slide-up": {
-          from: { opacity: "0", transform: "translateY(4px)" },
           to:   { opacity: "1", transform: "translateY(0)" },
         },
         "slide-right": {
@@ -81,8 +79,17 @@ const config: Config = {
           "0%, 100%": { opacity: "1" },
           "50%":      { opacity: "0.5" },
         },
+        /* The code lines on the login page are 27px high: 0, 4 and 8 lines down. */
+        "find-lines": {
+          "0%, 30%":   { transform: "translateY(0)" },
+          "45%, 70%":  { transform: "translateY(108px)" },
+          "85%, 100%": { transform: "translateY(216px)" },
+        },
+        "sweep": {
+          from: { transform: "translateX(-100%)" },
+          to:   { transform: "translateX(100%)" },
+        },
       },
-      transitionDuration: { "400": "400ms" },
     },
   },
   plugins: [],

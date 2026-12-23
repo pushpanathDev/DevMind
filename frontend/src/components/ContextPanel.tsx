@@ -14,9 +14,9 @@ interface Props {
 function ScoreBar({ score, label }: { score: number; label: string }) {
   return (
     <div className="flex items-center gap-1.5">
-      <span className="text-[9px] text-dm-text-3/50 w-10 truncate">{label}</span>
+      <span className="text-[9px] text-dm-text-3 w-10 truncate">{label}</span>
       <div className="flex-1 h-1 bg-dm-border rounded-full overflow-hidden">
-        <div className="h-full bg-dm-accent/40 rounded-full transition-all" style={{ width: `${Math.min(100, score * 100).toFixed(0)}%` }} />
+        <div className="h-full bg-dm-text-3 rounded-full transition-all" style={{ width: `${Math.min(100, score * 100).toFixed(0)}%` }} />
       </div>
       <span className="text-[9px] font-mono text-dm-text-3 w-8 text-right">{score.toFixed(2)}</span>
     </div>
@@ -27,17 +27,17 @@ function ScoreBar({ score, label }: { score: number; label: string }) {
 function HighlightedCode({ code, startLine }: { code: string; startLine: number }) {
   const lines = code.split("\n");
   return (
-    <div className="rounded-md bg-[#0c0c0e] border border-dm-border overflow-auto max-h-56 text-[10px] font-mono leading-relaxed">
+    <div className="rounded-md bg-dm-base border border-dm-border overflow-auto max-h-56 text-[10px] font-mono leading-relaxed">
       <table className="w-full border-collapse">
         <tbody>
           {lines.map((line, i) => {
             const lineNo = startLine + i;
             return (
-              <tr key={i} className="group hover:bg-dm-accent/5 transition-colors">
-                <td className="select-none text-right pr-3 pl-2 py-0 text-dm-text-3/30 w-8 border-r border-dm-border/30 group-hover:text-dm-text-3/60">
+              <tr key={i} className="group hover:bg-dm-elevated transition-colors">
+                <td className="select-none text-right pr-3 pl-2 py-0 text-dm-text-3 w-8 border-r border-dm-border/30 group-hover:text-dm-text-2">
                   {lineNo}
                 </td>
-                <td className="pl-3 pr-2 py-0 text-[#c4c4ce] whitespace-pre">
+                <td className="pl-3 pr-2 py-0 text-dm-code whitespace-pre">
                   {line || " "}
                 </td>
               </tr>
@@ -76,13 +76,13 @@ function ChunkItem({ chunk, index, onCitationJump, focusedIndex }: { chunk: Cont
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-mono font-medium text-dm-text-1 truncate">{fileName}</span>
             </div>
-            <span className="text-[9px] text-dm-text-3/50">L{chunk.start_line}–{chunk.end_line} · score {chunk.score.toFixed(2)}</span>
+            <span className="text-[9px] text-dm-text-3">L{chunk.start_line}–{chunk.end_line} · score {chunk.score.toFixed(2)}</span>
           </div>
-          {expanded ? <ChevronDown className="h-3 w-3 text-dm-text-3/40 flex-shrink-0" /> : <ChevronRight className="h-3 w-3 text-dm-text-3/40 flex-shrink-0" />}
+          {expanded ? <ChevronDown className="h-3 w-3 text-dm-text-3 flex-shrink-0" /> : <ChevronRight className="h-3 w-3 text-dm-text-3 flex-shrink-0" />}
         </button>
         <button
           onClick={copy}
-          className="inline-flex flex-shrink-0 items-center gap-1 rounded-md border border-dm-border bg-dm-elevated px-1.5 py-1 text-[9px] font-mono text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-hover transition-colors"
+          className="inline-flex flex-shrink-0 items-center gap-1 rounded-md border border-dm-border bg-dm-elevated px-1.5 py-1 text-[9px] font-mono text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-strong transition-colors"
           title="Copy context code"
         >
           {copied ? <Check className="h-3 w-3 text-green-400" /> : <Copy className="h-3 w-3" />}
@@ -93,7 +93,7 @@ function ChunkItem({ chunk, index, onCitationJump, focusedIndex }: { chunk: Cont
       {expanded && (
         <div className="px-3 pb-3 border-t border-dm-border">
           <div className="flex items-center justify-between mt-2 mb-1.5">
-            <span className="text-[9px] font-mono text-dm-text-3/50 truncate flex-1">{chunk.file}</span>
+            <span className="text-[9px] font-mono text-dm-text-3 truncate flex-1">{chunk.file}</span>
             <div className="flex items-center gap-1 flex-shrink-0 ml-2">
               {onCitationJump && (
                 <button onClick={() => onCitationJump(index)} className="text-[9px] text-dm-accent hover:underline">jump</button>
@@ -113,7 +113,7 @@ function ChunkItem({ chunk, index, onCitationJump, focusedIndex }: { chunk: Cont
 
           <button
             onClick={copy}
-            className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-dm-border bg-dm-elevated px-2 py-1 text-[10px] font-mono text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-hover transition-colors"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-dm-border bg-dm-elevated px-2 py-1 text-[10px] font-mono text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-strong transition-colors"
             title="Copy context code"
           >
             {copied ? <Check className="h-3 w-3 text-green-400" /> : <Copy className="h-3 w-3" />}
@@ -136,7 +136,7 @@ export function ContextPanel({ contexts, onClose, onCitationJump, focusedIndex }
           <BookOpen className="h-3.5 w-3.5 text-dm-text-3 flex-shrink-0" />
           <div className="min-w-0">
             <p className="text-[12px] font-medium text-dm-text-1 truncate">Context</p>
-            <p className="text-[9px] text-dm-text-3/50">{contexts.length} chunks · {uniqueFiles} files</p>
+            <p className="text-[9px] text-dm-text-3">{contexts.length} chunks · {uniqueFiles} files</p>
           </div>
         </div>
         <button onClick={onClose} className="p-1 rounded-md text-dm-text-3 hover:text-dm-text-1 transition-colors"><X className="h-3.5 w-3.5" /></button>

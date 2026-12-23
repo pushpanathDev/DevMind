@@ -124,8 +124,8 @@ export function ConversationSidebar({
                 title={c.title}
                 className={`h-7 w-7 rounded-md flex items-center justify-center transition-colors ${
                   activeId === c.id
-                    ? "bg-dm-accent/10 text-dm-accent"
-                    : "text-dm-text-3/50 hover:bg-dm-elevated hover:text-dm-text-2"
+                    ? "bg-dm-elevated text-dm-text-1"
+                    : "text-dm-text-3 hover:bg-dm-elevated hover:text-dm-text-2"
                 }`}
               >
                 <MessageSquare className="h-3 w-3" />
@@ -134,7 +134,7 @@ export function ConversationSidebar({
           </div>
           <button
             onClick={onNew}
-            className="h-7 w-7 rounded-md flex items-center justify-center text-dm-text-3 hover:text-dm-accent hover:bg-dm-accent/10 transition-colors"
+            className="h-7 w-7 rounded-md flex items-center justify-center text-dm-text-3 hover:text-dm-text-1 hover:bg-dm-elevated transition-colors"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -149,14 +149,14 @@ export function ConversationSidebar({
       <div className="flex-shrink-0 w-56 border-r border-dm-border bg-dm-base flex flex-col h-full">
         {/* Header */}
         <div className="px-3 py-2.5 border-b border-dm-border flex items-center justify-between">
-          <span className="text-[10px] font-bold uppercase tracking-widest text-dm-text-3/70">
+          <span className="text-[10px] font-bold uppercase tracking-widest text-dm-text-3">
             Chats
           </span>
           <div className="flex items-center gap-0.5">
             <button
               onClick={onNew}
               title="New conversation"
-              className="h-6 w-6 rounded-md flex items-center justify-center text-dm-text-3 hover:text-dm-accent hover:bg-dm-accent/10 transition-colors"
+              className="h-6 w-6 rounded-md flex items-center justify-center text-dm-text-3 hover:text-dm-text-1 hover:bg-dm-elevated transition-colors"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -182,11 +182,11 @@ export function ConversationSidebar({
         <div className="flex-1 overflow-y-auto">
           {conversations.length === 0 ? (
             <div className="px-4 py-12 text-center">
-              <MessageSquare className="h-6 w-6 text-dm-text-3/20 mx-auto mb-3" />
+              <MessageSquare className="h-6 w-6 text-dm-text-3 mx-auto mb-3" />
               <p className="text-[11px] font-medium text-dm-text-3">
                 No conversations
               </p>
-              <p className="text-[10px] text-dm-text-3/40 mt-0.5">
+              <p className="text-[10px] text-dm-text-3 mt-0.5">
                 Ask a question to begin
               </p>
             </div>
@@ -200,7 +200,7 @@ export function ConversationSidebar({
                     onClick={() => handleSelect(conv)}
                     className={`group w-full text-left px-3 py-2.5 flex items-start gap-2.5 border-l-2 transition-all cursor-pointer ${
                       isActive
-                        ? "border-dm-accent bg-dm-accent/5"
+                        ? "border-dm-text-2 bg-dm-elevated"
                         : "border-transparent hover:bg-dm-elevated/40 hover:border-dm-border"
                     }`}
                   >
@@ -208,8 +208,8 @@ export function ConversationSidebar({
                     <div
                       className={`mt-0.5 flex-shrink-0 ${
                         isActive
-                          ? "text-dm-accent"
-                          : "text-dm-text-3/40 group-hover:text-dm-text-3"
+                          ? "text-dm-text-1"
+                          : "text-dm-text-3 group-hover:text-dm-text-3"
                       }`}
                     >
                       <MessageSquare className="h-3 w-3" />
@@ -223,7 +223,7 @@ export function ConversationSidebar({
                           value={editTitle}
                           disabled={savingRenameId === conv.id}
                           aria-label="Rename conversation"
-                          className="w-full rounded border border-dm-accent/50 bg-dm-base px-1.5 py-0.5 text-[11px] font-medium text-dm-text-1 outline-none focus:ring-1 focus:ring-dm-accent/30"
+                          className="w-full rounded border border-dm-control bg-dm-base px-1.5 py-0.5 text-[11px] font-medium text-dm-text-1"
                           onClick={(e) => e.stopPropagation()}
                           onChange={(e) => setEditTitle(e.target.value)}
                           onBlur={() => {
@@ -257,8 +257,8 @@ export function ConversationSidebar({
                       )}
 
                       <div className="flex items-center gap-1.5 mt-0.5">
-                        <Clock className="h-2.5 w-2.5 text-dm-text-3/30 flex-shrink-0" />
-                        <p className="text-[9px] text-dm-text-3/40 truncate">
+                        <Clock className="h-2.5 w-2.5 text-dm-text-3 flex-shrink-0" />
+                        <p className="text-[9px] text-dm-text-3 truncate">
                           {timeAgo(conv.updated_at)}
                           {conv.message_count > 0
                             ? ` · ${conv.message_count} msgs`
@@ -272,7 +272,7 @@ export function ConversationSidebar({
                       <div className="flex flex-shrink-0 items-center gap-0.5">
                         <button
                           onClick={(e) => startRename(e, conv)}
-                          className="h-5 w-5 rounded flex items-center justify-center text-gray-400 hover:text-dm-accent hover:bg-dm-accent/10 transition-colors opacity-100"
+                          className="h-5 w-5 rounded flex items-center justify-center text-dm-text-3 hover:text-dm-text-1 hover:bg-dm-elevated transition-colors opacity-100"
                           title="Rename conversation"
                           aria-label={`Rename ${conv.title}`}
                         >
@@ -282,7 +282,7 @@ export function ConversationSidebar({
                         {isActive && deletingId !== conv.id && (
                           <button
                             onClick={(e) => handleDelete(e, conv.id)}
-                            className="h-5 w-5 rounded flex items-center justify-center text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors opacity-100"
+                            className="h-5 w-5 rounded flex items-center justify-center text-dm-text-3 hover:text-red-400 hover:bg-red-500/10 transition-colors opacity-100"
                             title="Delete conversation"
                             aria-label={`Delete ${conv.title}`}
                           >
@@ -300,7 +300,7 @@ export function ConversationSidebar({
 
         {/* Footer hint */}
         <div className="px-3 py-2 border-t border-dm-border">
-          <p className="text-[9px] text-dm-text-3/30 font-mono text-center">
+          <p className="text-[9px] text-dm-text-3 font-mono text-center">
             Ctrl+K to search repos
           </p>
         </div>

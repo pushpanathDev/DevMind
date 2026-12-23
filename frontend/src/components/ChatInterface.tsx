@@ -41,7 +41,7 @@ function ThinkingDots() {
         <Bot className="h-3.5 w-3.5 text-dm-text-3" />
       </div>
       <div className="flex items-center gap-2.5 rounded-2xl rounded-tl-sm border border-dm-border bg-dm-surface px-4 py-2.5">
-        <Loader2 className="h-3 w-3 animate-spin text-dm-accent flex-shrink-0" />
+        <Loader2 className="h-3 w-3 animate-spin text-dm-text-2 flex-shrink-0" />
         <span className="text-[12px] text-dm-text-3">
           Retrieving context
           <PulsingDots />
@@ -196,7 +196,7 @@ export function ChatInterface({
         <div className="border-t border-dm-border bg-dm-base px-4 pt-3 pb-4">
           {/* Toolbar row */}
           <div className="flex items-center gap-2 mb-2.5">
-            <span className="text-[10px] text-dm-text-3/40 hidden sm:block">
+            <span className="text-[10px] text-dm-text-3 hidden sm:block">
               hybrid BM25 + dense · Groq gpt-oss-120b
             </span>
 
@@ -213,7 +213,7 @@ export function ChatInterface({
                   a.click();
                   URL.revokeObjectURL(url);
                 }}
-                className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-dm-border px-2.5 py-1.5 text-[10px] text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-hover transition-colors"
+                className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-dm-border px-2.5 py-1.5 text-[10px] text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-strong transition-colors"
                 title="Export as Markdown"
               >
                 <Download className="h-3 w-3" />
@@ -239,7 +239,7 @@ export function ChatInterface({
                 placeholder="Ask anything about this codebase…"
                 rows={1}
                 style={{ minHeight: "44px", maxHeight: "140px" }}
-                className="w-full resize-none overflow-y-auto rounded-xl border border-dm-border bg-dm-surface px-4 py-3 text-[13px] text-dm-text-1 placeholder-dm-text-3/60 focus:border-dm-accent/50 focus:outline-none disabled:opacity-40 transition-colors leading-relaxed"
+                className="w-full resize-none overflow-y-auto rounded-xl border border-dm-border bg-dm-surface px-4 py-3 text-[13px] text-dm-text-1 placeholder-dm-text-3/60 disabled:opacity-40 transition-colors leading-relaxed"
                 onInput={(e) => {
                   const t = e.currentTarget;
                   t.style.height = "auto";
@@ -250,7 +250,7 @@ export function ChatInterface({
             <button
               onClick={() => send(input)}
               disabled={loading || !input.trim()}
-              className="h-11 w-11 flex-shrink-0 flex items-center justify-center rounded-xl bg-dm-accent hover:bg-dm-accent-hover text-white shadow-sm disabled:opacity-25 disabled:cursor-not-allowed transition-all active:scale-95"
+              className="h-11 w-11 flex-shrink-0 flex items-center justify-center rounded-xl bg-dm-accent text-dm-base hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95"
             >
               {loading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

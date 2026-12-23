@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Search, ArrowRight, GitBranch } from "lucide-react";
+import { Search } from "lucide-react";
 import { listRepos } from "@/lib/api";
 import { isAuthenticated } from "@/lib/auth";
 import type { Repo } from "@/lib/types";
@@ -48,28 +48,43 @@ export function CommandPalette({ open, onClose }: Props) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh] px-4" onClick={onClose}>
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
-      <div className="relative w-full max-w-lg rounded-lg border border-dm-border bg-dm-surface shadow-modal animate-scale-in overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 px-3 py-2.5 border-b border-dm-border">
-          <Search className="h-4 w-4 text-dm-text-3 flex-shrink-0" />
-          <input ref={inputRef} value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={handleKeyDown}
-            placeholder="Search repositories…" className="flex-1 bg-transparent text-[13px] text-dm-text-1 placeholder:text-dm-text-3 focus:outline-none" />
-          <kbd className="text-[9px] font-mono text-dm-text-3/50 border border-dm-border rounded px-1 py-0.5">esc</kbd>
+    <div className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh]" onClick={onClose}>
+      <div className="absolute inset-0 bg-black/60" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Jump to a repo"
+        className="relative w-full max-w-lg animate-scale-in overflow-hidden rounded-2xl border border-dm-border-strong bg-dm-surface shadow-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2 border-b border-dm-border px-4">
+          <Search aria-hidden="true" className="h-4 w-4 flex-shrink-0 text-dm-text-3" />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+            onKeyDown={handleKeyDown}
+            aria-label="Search repositories"
+            placeholder="Search repositories…"
+            className="h-[52px] min-w-0 flex-1 bg-transparent px-1 text-base text-dm-text-1 -outline-offset-2 placeholder:text-dm-text-3"
+          />
+          <kbd className="font-mono text-[13px] text-dm-text-3">esc</kbd>
         </div>
-        <div className="max-h-64 overflow-y-auto py-1">
+        <div className="max-h-72 overflow-y-auto py-1">
           {filtered.length === 0 ? (
-            <p className="text-center text-[12px] text-dm-text-3 py-8">{repos.length === 0 ? "No repositories indexed" : `No results for "${query}"`}</p>
+            <p className="px-4 py-8 text-center text-sm text-dm-text-2">
+              {repos.length === 0 ? "No repositories yet" : `No results for "${query}"`}
+            </p>
           ) : filtered.map((repo, i) => (
-            <button key={repo.id} onClick={() => navigate(repo)} onMouseEnter={() => setActive(i)}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 text-left transition-colors ${i === active ? "bg-dm-accent-subtle" : "hover:bg-dm-elevated"}`}>
-              <GitBranch className={`h-3.5 w-3.5 flex-shrink-0 ${i === active ? "text-dm-accent" : "text-dm-text-3"}`} />
-              <div className="flex-1 min-w-0">
-                <p className="text-[12px] font-medium text-dm-text-1 truncate">{repo.name}</p>
-                <p className="text-[10px] text-dm-text-3 truncate">{repoSlug(repo.git_url)}</p>
-              </div>
+            <button
+              key={repo.id}
+              type="button"
+              onClick={() => navigate(repo)}
+              onMouseEnter={() => setActive(i)}
+              className={`flex min-h-[52px] w-full items-center gap-3 px-4 text-left text-sm -outline-offset-2 ${i === active ? "bg-dm-border" : ""}`}
+            >
+              <span className="min-w-0 flex-1 truncate font-medium">{repoSlug(repo.git_url)}</span>
               <StatusBadge status={repo.status} />
-              {i === active && <ArrowRight className="h-3 w-3 text-dm-accent flex-shrink-0" />}
             </button>
           ))}
         </div>

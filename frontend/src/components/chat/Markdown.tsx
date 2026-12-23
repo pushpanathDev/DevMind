@@ -152,7 +152,7 @@ export function renderMarkdown(
           ? "text-base font-bold text-dm-text-1 mt-4 mb-2"
           : level === 2
             ? "text-sm font-semibold text-dm-text-1 mt-3 mb-1.5"
-            : "text-sm font-medium text-dm-accent mt-2 mb-1";
+            : "text-sm font-medium text-dm-text-1 mt-2 mb-1";
       nodes.push(
         <HTag key={key++} className={sizeClass}>
           {inlineRender(hMatch[2])}
@@ -219,7 +219,7 @@ export function renderMarkdown(
               key={idx}
               className="flex items-start gap-2 text-dm-text-2 text-sm leading-relaxed"
             >
-              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-dm-accent flex-shrink-0" />
+              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-dm-text-3 flex-shrink-0" />
               <span>{inlineRender(item)}</span>
             </li>
           ))}
@@ -242,7 +242,7 @@ export function renderMarkdown(
           {items.map((item, idx) => (
             <li
               key={idx}
-              className="text-dm-text-2 text-sm leading-relaxed marker:text-dm-accent"
+              className="text-dm-text-2 text-sm leading-relaxed marker:text-dm-text-3"
             >
               {inlineRender(item)}
             </li>

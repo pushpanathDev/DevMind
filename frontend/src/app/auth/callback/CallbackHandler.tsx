@@ -24,9 +24,9 @@ export function CallbackHandler() {
   }, [router]);
 
   return (
-    <main className="flex min-h-[calc(100vh-3rem)] items-center justify-center px-5">
-      <div className="flex items-center gap-3 text-[13px] text-dm-text-3">
-        <Loader2 className="h-4 w-4 animate-spin text-dm-accent" />
+    <main className="flex min-h-screen items-center justify-center px-5">
+      <div className="flex items-center gap-3 text-base text-dm-text-2">
+        <Loader2 className="h-4 w-4 animate-spin" />
         Signing you in…
       </div>
     </main>
