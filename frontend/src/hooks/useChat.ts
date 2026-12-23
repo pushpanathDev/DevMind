@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { conversationQueryStream, createConversation, queryStream } from "@/lib/api";
+import { ApiError, conversationQueryStream, createConversation, queryStream } from "@/lib/api";
 import { countdownStep, emptyAnswer, planRetry } from "@/lib/chatMessages";
 import {
   createStreamWatchdog,
@@ -9,6 +9,7 @@ import {
 } from "@/lib/streamWatchdog";
 import type {
   ChatMessage,
+  ConversationMode,
   ConversationOut,
   ConversationWithMessages,
   QueryStreamEvent,
@@ -24,10 +25,6 @@ interface Options {
   onConversationCreated: (conversation: ConversationOut) => void;
   /** Called after a question and its answer are saved. */
   onMessagesSaved: () => void;
-  /** Called when a question is sent or retried. */
-  onStart: () => void;
-  /** Called when the answer has ended, for any reason. */
-  onEnd: () => void;
 }
 
 function toChatMessages(conversation: ConversationWithMessages): ChatMessage[] {
@@ -75,6 +72,7 @@ function applyEvent(msg: ChatMessage, evt: QueryStreamEvent): ChatMessage {
         detail: evt.detail ?? "",
         found: evt.found ?? "",
         seconds: evt.seconds ?? 0,
+        preview: evt.preview,
       };
       return { ...msg, agent_steps: [...(msg.agent_steps ?? []), step] };
     }
@@ -114,8 +112,6 @@ export function useChat({
   loadedConversation,
   onConversationCreated,
   onMessagesSaved,
-  onStart,
-  onEnd,
 }: Options) {
   const [messages, setMessages] = useState<ChatMessage[]>(
     () => (loadedConversation ? toChatMessages(loadedConversation) : []),
@@ -166,10 +162,10 @@ export function useChat({
   };
 
   /** Create the conversation for the first question. */
-  const ensureConversation = async (question: string): Promise<ConversationOut | null> => {
+  const ensureConversation = async (question: string, mode: ConversationMode): Promise<ConversationOut | null> => {
     if (conversationIdRef.current) return null;
     try {
-      const conversation = await createConversation(repoId, question.slice(0, 80));
+      const conversation = await createConversation(repoId, question.slice(0, 80), mode);
       conversationIdRef.current = conversation.id;
       return conversation;
     } catch {
@@ -178,12 +174,11 @@ export function useChat({
     }
   };
 
-  const streamAnswer = async (question: string, answerId: string, retry: boolean) => {
+  const streamAnswer = async (question: string, answerId: string, mode: ConversationMode, retry: boolean) => {
     streamRef.current?.controller.abort();
     const controller = new AbortController();
     streamRef.current = { answerId, controller };
     setLoading(true);
-    onStart();
 
     let finished = false;
     const watchdog = createStreamWatchdog({
@@ -218,50 +213,49 @@ export function useChat({
       }
     };
     try {
-      const created = await ensureConversation(question);
+      const created = await ensureConversation(question, mode);
       const savedId = conversationIdRef.current;
       const stream = savedId
-        ? conversationQueryStream(repoId, savedId, question, handleEvent, controller.signal, { retry })
-        : queryStream(repoId, question, handleEvent, controller.signal, { retry });
+        ? conversationQueryStream(repoId, savedId, question, handleEvent, controller.signal, { mode, retry })
+        : queryStream(repoId, question, handleEvent, controller.signal, { mode, retry });
       // The request starts before the page switches to the new conversation.
       if (created) onConversationCreated(created);
       await stream;
       if (!finished) {
         console.warn("[RAG] stream ended without done/error event");
-        markFailed(answerId, "Connection lost — the stream ended unexpectedly. Please try again.");
+        markFailed(answerId, "The connection was lost. Please try again.");
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
       console.error("[RAG] stream exception:", err);
-      markFailed(answerId, `Something went wrong: ${(err as Error).message ?? "unknown error"}`);
+      markFailed(answerId, err instanceof ApiError ? err.message : "Could not reach the server. Please try again.");
     } finally {
       watchdog.stop();
       setLoading(false);
-      onEnd();
     }
   };
 
-  const send = (text: string) => {
+  const send = (text: string, mode: ConversationMode) => {
     const question = text.trim();
     if (!question || loading) return;
     const answerId = crypto.randomUUID();
     showQuestion(question, answerId);
-    void streamAnswer(question, answerId, false);
+    void streamAnswer(question, answerId, mode, false);
   };
 
   /** Ask a question again. The new answer takes the place of the old one. */
-  const retry = (messageId: string) => {
+  const retry = (messageId: string, mode: ConversationMode) => {
     if (loading) return;
     const plan = planRetry(messages, messageId, crypto.randomUUID());
     if (!plan || !plan.question.trim()) return;
     setMessages(plan.messages);
-    void streamAnswer(plan.question.trim(), plan.answerId, true);
+    void streamAnswer(plan.question.trim(), plan.answerId, mode, true);
   };
 
   /** Stop the running answer and keep the text that has arrived. */
   const stop = () => {
     if (!loading || !streamRef.current) return;
-    markFailed(streamRef.current.answerId, "Stopped.");
+    updateMessage(streamRef.current.answerId, (msg) => ({ ...msg, streaming: false, interrupted: true }));
     streamRef.current.controller.abort();
   };
 

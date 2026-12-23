@@ -3,10 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { RotateCcw, Trash2 } from "lucide-react";
+import { DeleteRepoDialog } from "@/components/DeleteRepoDialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { Repo } from "@/lib/types";
 import { repoSlug } from "@/lib/utils";
-import { DeleteRepoDialog } from "./DeleteRepoDialog";
 
 interface Props {
   repo: Repo;

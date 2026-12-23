@@ -267,24 +267,3 @@ export async function queryStream(
     if (evt.type === "done") return;
   }
 }
-
-// ─── P3.8: Export conversation ────────────────────────────────────────────────
-
-export function exportConversationMarkdown(
-  messages: Array<{ role: string; content: string; timestamp: Date }>,
-  repoName: string,
-): string {
-  const lines = [
-    `# DevMind — ${repoName}`,
-    `> Exported ${new Date().toLocaleString()}`,
-    "",
-  ];
-  for (const msg of messages) {
-    if (msg.role === "user") {
-      lines.push(`## You`, msg.content, "");
-    } else if (msg.role === "assistant") {
-      lines.push(`## DevMind`, msg.content, "");
-    }
-  }
-  return lines.join("\n");
-}

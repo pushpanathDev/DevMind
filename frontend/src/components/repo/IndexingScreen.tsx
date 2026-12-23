@@ -26,7 +26,7 @@ type StepState = "Done" | "Working" | "Waiting" | "–";
 function StepRow({ name, detail, state }: { name: string; detail: string; state: StepState }) {
   const working = state === "Working";
   const reached = working || state === "Done";
-  const stateColor = working ? "text-dm-accent" : reached ? "text-dm-text-1" : "text-dm-text-3";
+  const stateColor = working ? "text-dm-teal" : reached ? "text-dm-text-1" : "text-dm-text-3";
 
   return (
     <li
@@ -68,7 +68,7 @@ export function IndexingScreen({ repo, activeStep, counts, onOpenChat }: Props) 
     headline = `${repo.name} is in the queue`;
     note = "Reading starts shortly.";
   } else if (activeStep === null) {
-    note = "Reading is under way. The steps show here as soon as the next one starts.";
+    note = "Reading is under way. This page changes when the repo is ready.";
   }
 
   const stepState = (index: number): StepState => {
@@ -108,7 +108,7 @@ export function IndexingScreen({ repo, activeStep, counts, onOpenChat }: Props) 
           <button
             type="button"
             onClick={onOpenChat}
-            className="min-h-12 animate-fade-in rounded-xl bg-dm-accent px-[22px] font-bold text-dm-base transition-opacity hover:opacity-90"
+            className="min-h-12 animate-fade-in rounded-xl bg-dm-text-1 px-[22px] font-bold text-dm-base transition-opacity hover:opacity-90"
           >
             Ask the first question
           </button>

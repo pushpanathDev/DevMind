@@ -2,8 +2,8 @@ import type { RepoStatus } from "@/lib/types";
 
 const STATUS: Record<RepoStatus, { label: string; dot: string }> = {
   pending:  { label: "Pending",  dot: "bg-dm-text-3" },
-  indexing: { label: "Indexing", dot: "bg-dm-accent-2 animate-pulse-soft" },
-  ready:    { label: "Ready",    dot: "bg-dm-accent" },
+  indexing: { label: "Indexing", dot: "bg-dm-blue animate-pulse-soft" },
+  ready:    { label: "Ready",    dot: "bg-dm-teal" },
   failed:   { label: "Failed",   dot: "bg-red-400" },
 };
 

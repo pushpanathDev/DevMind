@@ -57,7 +57,7 @@ export function ExampleAnswer() {
             aria-pressed={index === active}
             className={`min-h-11 rounded-[10px] border px-[13px] font-mono text-sm transition-colors ${
               index === active
-                ? "border-dm-accent bg-dm-accent-subtle text-dm-accent"
+                ? "border-transparent bg-dm-accent/[.12] text-dm-accent"
                 : "border-dm-control bg-dm-base text-dm-code hover:text-dm-text-1"
             }`}
           >
@@ -76,7 +76,7 @@ export function ExampleAnswer() {
             {source.code.map((line, index) => (
               <div
                 key={line}
-                className={`whitespace-pre px-5 ${index >= source.firstHit && index <= source.lastHit ? "bg-dm-accent/10" : ""}`}
+                className={`whitespace-pre px-5 ${index >= source.firstHit && index <= source.lastHit ? "bg-dm-accent/[.13]" : ""}`}
               >
                 {line}
               </div>

@@ -38,19 +38,16 @@ function UserName({ user }: { user: User }) {
   );
 }
 
-/** The top bar of the home and repo pages. It also owns Ctrl+K. */
+/** The top bar of the home page and of a repo that is not ready. It also owns Ctrl+K. */
 export function Header({ note }: { note?: string }) {
   const { user, signOut } = useUser();
   const [paletteOpen, setPaletteOpen] = useState(false);
 
-  useKeyboardShortcuts({
-    onCommandPalette: () => setPaletteOpen(true),
-    onEscape: () => setPaletteOpen(false),
-  });
+  useKeyboardShortcuts({ onCommandPalette: () => setPaletteOpen(true) });
 
   return (
     <header className="flex flex-shrink-0 flex-wrap items-center gap-x-7 gap-y-2 px-page py-3.5">
-      <Link href="/" className="flex min-h-11 items-center transition-colors hover:text-dm-accent">
+      <Link href="/" className="flex min-h-11 items-center transition-colors hover:text-dm-text-2">
         <Logo />
       </Link>
 
@@ -76,13 +73,13 @@ export function Header({ note }: { note?: string }) {
         <button
           type="button"
           onClick={signOut}
-          className="min-h-11 whitespace-nowrap text-[15px] text-dm-text-2 transition-colors hover:text-dm-accent"
+          className="min-h-11 whitespace-nowrap text-[15px] text-dm-text-2 transition-colors hover:text-dm-text-1"
         >
           Log out
         </button>
       </div>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
     </header>
   );
 }

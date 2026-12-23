@@ -11,14 +11,24 @@ export function useConversations(repoId: string) {
   const [conversations, setConversations] = useState<ConversationOut[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<ConversationWithMessages | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(
+    () => new URLSearchParams(window.location.search).has("conversation"),
+  );
+  /** The open conversation could not be loaded. */
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [listStatus, setListStatus] = useState<"loading" | "ready" | "failed">("loading");
   // Counts the fresh chats, so "New conversation" also clears a chat started in this visit.
   const [freshChats, setFreshChats] = useState(0);
   // A conversation that arrives after the user opened another one is ignored.
   const loadRef = useRef(0);
 
   const refresh = useCallback(async () => {
-    try { setConversations(await listConversations(repoId)); } catch {}
+    try {
+      setConversations(await listConversations(repoId));
+      setListStatus("ready");
+    } catch {
+      setListStatus((old) => (old === "ready" ? old : "failed"));
+    }
   }, [repoId]);
 
   const showInUrl = (conversationId: string) => {
@@ -32,6 +42,7 @@ export function useConversations(repoId: string) {
   const load = async (conversationId: string, onFailed: () => void) => {
     const loadId = ++loadRef.current;
     setActiveId(conversationId);
+    setLoadFailed(false);
     setLoading(true);
     try {
       const conversation = await getConversation(repoId, conversationId);
@@ -48,13 +59,17 @@ export function useConversations(repoId: string) {
     ++loadRef.current;
     setActiveId(conversationId);
     setLoaded(null);
+    setLoadFailed(false);
     setLoading(false);
   };
 
   const open = (conversation: ConversationOut) => {
-    if (conversation.id === activeId) return;
+    if (conversation.id === activeId && !loadFailed) return;
     showInUrl(conversation.id);
-    void load(conversation.id, () => setLoaded(null));
+    void load(conversation.id, () => {
+      setLoaded(null);
+      setLoadFailed(true);
+    });
   };
 
   const startNew = () => {
@@ -106,7 +121,7 @@ export function useConversations(repoId: string) {
   }, [repoId]);
 
   return {
-    conversations, activeId, loaded, loading, chatKey,
+    conversations, activeId, loaded, loading, loadFailed, listStatus, chatKey,
     refresh, open, startNew, addCreated, rename, remove,
   };
 }

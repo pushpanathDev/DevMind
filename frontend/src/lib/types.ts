@@ -79,13 +79,22 @@ export interface ConversationWithMessages extends ConversationOut {
 
 // ---------- Phase 2 W3: Query streaming ----------
 
-/** One step of the agent, sent while it searches the code. */
+/** One line that a step found. For callers and calls, text is the name of the function. */
+export interface PreviewLine {
+  file: string;
+  line: number | null;
+  text: string;
+}
+
+/** One step of the agent, sent when it is finished. */
 export interface AgentStep {
   number: number;
   action: string;
   detail: string;
   found: string;
   seconds: number;
+  /** At most 7 lines; empty when nothing was found or the call was a repeat. */
+  preview?: PreviewLine[];
 }
 
 /** How an agent run ended, sent once after its last step. */

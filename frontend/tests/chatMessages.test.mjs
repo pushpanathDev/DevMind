@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { countdownStep, planRetry } from "../src/lib/chatMessages.ts";
+import { countdownStep, planRetry, toTurns } from "../src/lib/chatMessages.ts";
 
 function msg(id, role, content = "") {
   return { id, role, content, timestamp: new Date() };
@@ -73,4 +73,11 @@ test("the countdown reaches 0 and stays there", () => {
   assert.deepEqual(waits, { a: 0, b: 0 });
   assert.deepEqual(start, { a: 3, b: 1 });
   assert.deepEqual(countdownStep({ a: 3 }), { a: 2 });
+});
+
+test("messages are grouped into questions with their answers", () => {
+  const chat = [msg("u1", "user"), msg("a1", "assistant"), msg("u2", "user"), msg("u3", "user"), msg("a3", "error")];
+  const turns = toTurns(chat);
+  assert.deepEqual(turns.map((turn) => turn.question.id), ["u1", "u2", "u3"]);
+  assert.deepEqual(turns.map((turn) => turn.answer?.id ?? null), ["a1", null, "a3"]);
 });

@@ -54,7 +54,7 @@ export function AddRepoForm({ onAdd }: { onAdd: (url: string) => Promise<Repo> }
         <button
           type="submit"
           aria-disabled={submitting}
-          className={`h-[52px] flex-grow rounded-[10px] bg-dm-accent px-6 font-bold text-dm-base transition-opacity sm:flex-grow-0 ${submitting ? "cursor-wait opacity-70" : "hover:opacity-90"}`}
+          className={`h-[52px] flex-grow rounded-[10px] bg-dm-text-1 px-6 font-bold text-dm-base transition-opacity sm:flex-grow-0 ${submitting ? "cursor-wait opacity-70" : "hover:opacity-90"}`}
         >
           {submitting ? "Adding the repo…" : "Read this repo"}
         </button>

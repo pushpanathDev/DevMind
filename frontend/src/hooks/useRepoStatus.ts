@@ -12,6 +12,9 @@ export interface IndexCounts {
   callLinks: number | null;
 }
 
+/** How often the repo is asked for when its status stream is gone. */
+const POLL_MS = 10_000;
+
 const NO_COUNTS: IndexCounts = { files: null, chunks: null, callLinks: null };
 
 /** One repo, kept up to date by its live status stream. */
@@ -22,6 +25,8 @@ export function useRepoStatus(id: string) {
   /** Null until the first event: a page opened during indexing does not know the step yet. */
   const [activeStep, setActiveStep] = useState<number | null>(null);
   const [counts, setCounts] = useState<IndexCounts>(NO_COUNTS);
+  /** The status stream has ended or failed. */
+  const [streamOver, setStreamOver] = useState(false);
   const streamRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async () => {
@@ -63,10 +68,14 @@ export function useRepoStatus(id: string) {
     streamRef.current = controller;
     setActiveStep(null);
     setCounts(NO_COUNTS);
-    // If the stream fails, load the repo once with a normal request.
-    void streamRepoStatus(id, handleEvent, controller.signal).catch(() => {
-      if (!controller.signal.aborted) void refresh();
-    });
+    setStreamOver(false);
+    const handleEnd = () => {
+      if (controller.signal.aborted) return;
+      setActiveStep(null);
+      setStreamOver(true);
+      void refresh();
+    };
+    streamRepoStatus(id, handleEvent, controller.signal).then(handleEnd, handleEnd);
   }, [handleEvent, id, refresh]);
 
   useEffect(() => {
@@ -74,6 +83,14 @@ export function useRepoStatus(id: string) {
     startStream();
     return () => streamRef.current?.abort();
   }, [refresh, startStream]);
+
+  // Without the stream, ask for the repo until it is ready or failed.
+  const busy = repo?.status === "pending" || repo?.status === "indexing";
+  useEffect(() => {
+    if (!streamOver || !busy) return;
+    const timer = setInterval(refresh, POLL_MS);
+    return () => clearInterval(timer);
+  }, [busy, refresh, streamOver]);
 
   const reindex = async () => {
     setRepo(await reindexRepo(id));

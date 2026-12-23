@@ -28,11 +28,11 @@ export function FailedScreen({ repo, reindexing, reindexError, onReindex }: Prop
           type="button"
           onClick={onReindex}
           disabled={reindexing}
-          className="min-h-12 rounded-xl bg-dm-accent px-[22px] font-bold text-dm-base transition-opacity hover:opacity-90 disabled:opacity-70"
+          className="min-h-12 rounded-xl bg-dm-text-1 px-[22px] font-bold text-dm-base transition-opacity hover:opacity-90 disabled:opacity-70"
         >
           {reindexing ? "Starting…" : "Re-index"}
         </button>
-        <Link href="/" className="flex min-h-12 items-center font-semibold transition-colors hover:text-dm-accent">
+        <Link href="/" className="flex min-h-12 items-center font-semibold transition-colors hover:text-dm-text-2">
           Back to your repositories
         </Link>
         {reindexError && <p role="alert" className="basis-full text-red-400">{reindexError}</p>}

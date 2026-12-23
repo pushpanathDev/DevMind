@@ -17,6 +17,21 @@ export function emptyAnswer(id: string): ChatMessage {
   };
 }
 
+/** A question and its answer. The answer is null when none was saved. */
+export interface Turn {
+  question: ChatMessage;
+  answer: ChatMessage | null;
+}
+
+export function toTurns(messages: ChatMessage[]): Turn[] {
+  const turns: Turn[] = [];
+  for (const msg of messages) {
+    if (msg.role === "user") turns.push({ question: msg, answer: null });
+    else if (turns.length > 0) turns[turns.length - 1].answer = msg;
+  }
+  return turns;
+}
+
 export interface RetryPlan {
   /** The messages with a new empty answer directly under the question. */
   messages: ChatMessage[];
