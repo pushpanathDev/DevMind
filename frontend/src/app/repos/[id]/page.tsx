@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -16,37 +16,24 @@ import {
   RotateCcw,
   Menu,
 } from "lucide-react";
-import {
-  getRepo, deleteRepo, reindexRepo, ApiError,
-  listConversations, getConversation, streamRepoStatus,
-} from "@/lib/api";
-import type { ConversationOut, ConversationWithMessages, Repo } from "@/lib/types";
+import { useConversations } from "@/hooks/useConversations";
+import { useRepoStatus } from "@/hooks/useRepoStatus";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ChatInterface } from "@/components/ChatInterface";
 import { repoSlug } from "@/lib/utils";
 import { AnimatedBackground } from "@/components/AnimatedBackground";
 import { ConversationSidebar } from "@/components/ConversationSidebar";
 
+/** Same order as the step index from useRepoStatus. */
 const STEPS = [
-  { id: "clone", label: "Clone",  sub: "git fetch" },
-  { id: "parse", label: "Parse",  sub: "tree-sitter" },
-  { id: "chunk", label: "Chunk",  sub: "AST-aware" },
-  { id: "embed", label: "Embed",  sub: "MiniLM-L6" },
-  { id: "index", label: "Index",  sub: "BM25 + pgvector" },
+  { label: "Clone", sub: "git clone" },
+  { label: "Parse", sub: "read files" },
+  { label: "Chunk", sub: "tree-sitter" },
+  { label: "Embed", sub: "embedding API" },
+  { label: "Index", sub: "pgvector" },
 ];
 
-const STEP_INDEX: Record<string, number> = Object.fromEntries(STEPS.map((s, i) => [s.id, i]));
-
-function IndexingScreen({ activeStep: propStep }: { activeStep?: number }) {
-  const [timedStep, setTimedStep] = useState(0);
-  const activeStep = propStep ?? timedStep;
-
-  useEffect(() => {
-    if (propStep !== undefined) return;
-    const t = setInterval(() => setTimedStep((s) => Math.min(s + 1, STEPS.length - 1)), 3500);
-    return () => clearInterval(t);
-  }, [propStep]);
-
+function IndexingScreen({ activeStep }: { activeStep: number }) {
   return (
     <div className="flex flex-col items-center justify-center min-h-[60vh] gap-8 px-4 py-16">
       <AnimatedBackground subtle />
@@ -57,7 +44,7 @@ function IndexingScreen({ activeStep: propStep }: { activeStep?: number }) {
           const done = i < activeStep;
           const current = i === activeStep;
           return (
-            <div key={step.id} className="flex items-center">
+            <div key={step.label} className="flex items-center">
               <div className={`flex flex-col items-center gap-1 px-3 sm:px-4 transition-all duration-500 ${current ? "scale-105" : done ? "opacity-60" : "opacity-25"}`}>
                 <div className={`h-8 w-8 rounded-md flex items-center justify-center border transition-all ${
                   done ? "bg-green-500/10 border-green-500/30 text-green-400"
@@ -79,7 +66,7 @@ function IndexingScreen({ activeStep: propStep }: { activeStep?: number }) {
 
       <div className="relative z-10 text-center">
         <p className="text-[13px] font-medium text-dm-text-1">Indexing your repository…</p>
-        <p className="text-[11px] text-dm-text-3 mt-1">First run downloads embedding models (~170 MB) — typically 2–4 min</p>
+        <p className="text-[11px] text-dm-text-3 mt-1">Usually takes a few minutes, longer for large repositories</p>
       </div>
     </div>
   );
@@ -110,150 +97,12 @@ export default function RepoPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
 
-  const [repo, setRepo] = useState<Repo | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notFound, setNotFound] = useState(false);
+  const { repo, error, notFound, activeStep, refresh, reindex, remove } = useRepoStatus(id);
+  const conversations = useConversations(id);
   const [deleting, setDeleting] = useState(false);
   const [reindexing, setReindexing] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
-  const [activeStep, setActiveStep] = useState<number | undefined>(undefined);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  const [conversations, setConversations] = useState<ConversationOut[]>([]);
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [loadedConv, setLoadedConv] = useState<ConversationWithMessages | null>(null);
-  const [convLoading, setConvLoading] = useState(false);
-  const conversationLoadRef = useRef(0);
-
-  const statusStreamRef = useRef<AbortController | null>(null);
-
-  const fetchRepo = useCallback(async () => {
-    try { setRepo(await getRepo(id)); }
-    catch (err) { if (err instanceof ApiError && err.status === 404) setNotFound(true); else setError(err instanceof ApiError ? err.message : "Failed to load."); }
-  }, [id]);
-
-  const handleRepoStatusEvent = useCallback((data: Record<string, unknown>) => {
-    if ("progress" in data) {
-      const progress = data.progress as { step: string; state: string };
-      const stepIndex = STEP_INDEX[progress.step];
-      if (stepIndex !== undefined) {
-        if (progress.state === "start") setActiveStep(stepIndex);
-        if (progress.state === "done") setActiveStep(stepIndex + 1);
-      }
-      return;
-    }
-    if (data.error === "not_found") {
-      void fetchRepo();
-      return;
-    }
-    if (typeof data.status === "string") setRepo(data as unknown as Repo);
-  }, [fetchRepo]);
-
-  const startStatusStream = useCallback(() => {
-    statusStreamRef.current?.abort();
-    const controller = new AbortController();
-    statusStreamRef.current = controller;
-    void streamRepoStatus(id, handleRepoStatusEvent, controller.signal).catch(() => {
-      if (!controller.signal.aborted) void fetchRepo();
-    });
-  }, [fetchRepo, handleRepoStatusEvent, id]);
-
-  const refreshConversations = useCallback(async () => {
-    try {
-      const conversationList = await listConversations(id);
-      setConversations(conversationList);
-    } catch {}
-  }, [id]);
-
-  const handleConversationRenamed = useCallback((conversationId: string, title: string) => {
-    setConversations((items) => items.map((item) =>
-      item.id === conversationId ? { ...item, title } : item,
-    ));
-  }, []);
-
-  const handleSelectConversation = useCallback(async (conv: ConversationOut) => {
-    if (conv.id === activeConvId) return;
-    const loadId = ++conversationLoadRef.current;
-    setActiveConvId(conv.id);
-    setConvLoading(true);
-    const params = new URLSearchParams(window.location.search);
-    params.set("conversation", conv.id);
-    router.replace(`${window.location.pathname}?${params.toString()}`, { scroll: false });
-    try {
-      const loaded = await getConversation(id, conv.id);
-      if (loadId === conversationLoadRef.current) setLoadedConv(loaded);
-    } catch {
-      if (loadId === conversationLoadRef.current) setLoadedConv(null);
-    } finally {
-      if (loadId === conversationLoadRef.current) setConvLoading(false);
-    }
-  }, [id, activeConvId, router]);
-
-  const handleNewConversation = useCallback(() => {
-    ++conversationLoadRef.current;
-    setActiveConvId(null);
-    setLoadedConv(null);
-    setConvLoading(false);
-    router.replace(window.location.pathname, { scroll: false });
-  }, [router]);
-
-  const handleConversationCreated = useCallback((conv: ConversationOut) => {
-    ++conversationLoadRef.current;
-    setActiveConvId(conv.id);
-    setLoadedConv(null);
-    setConvLoading(false);
-    setConversations((p) => [conv, ...p.filter((item) => item.id !== conv.id)]);
-    const params = new URLSearchParams(window.location.search);
-    params.set("conversation", conv.id);
-    router.replace(`${window.location.pathname}?${params.toString()}`, { scroll: false });
-  }, [router]);
-  const handleConversationDeleted = useCallback((deletedId: string) => {
-    const deletedIndex = conversations.findIndex((conv) => conv.id === deletedId);
-    const remaining = conversations.filter((conv) => conv.id !== deletedId);
-    setConversations(remaining);
-
-    if (activeConvId !== deletedId) return;
-
-    const nextConversation = remaining[Math.min(deletedIndex, remaining.length - 1)];
-    if (nextConversation) {
-      void handleSelectConversation(nextConversation);
-    } else {
-      handleNewConversation();
-    }
-  }, [activeConvId, conversations, handleNewConversation, handleSelectConversation]);
-
-  useEffect(() => {
-    fetchRepo();
-    refreshConversations();
-
-    const initialConvId = new URLSearchParams(window.location.search).get("conversation");
-    if (initialConvId) {
-      setActiveConvId(initialConvId);
-      setConvLoading(true);
-      const loadId = ++conversationLoadRef.current;
-      getConversation(id, initialConvId)
-        .then((conv) => {
-          if (loadId === conversationLoadRef.current) setLoadedConv(conv);
-        })
-        .catch(() => {
-          if (loadId === conversationLoadRef.current) {
-            setActiveConvId(null);
-            setLoadedConv(null);
-            router.replace(window.location.pathname, { scroll: false });
-          }
-        })
-        .finally(() => {
-          if (loadId === conversationLoadRef.current) setConvLoading(false);
-        });
-    }
-
-    startStatusStream();
-    return () => {
-      statusStreamRef.current?.abort();
-      statusStreamRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
 
   if (notFound) {
     return (
@@ -269,7 +118,7 @@ export default function RepoPage() {
       <div className="mx-auto max-w-md px-4 py-20 text-center">
         <AlertCircle className="h-6 w-6 text-red-400 mx-auto mb-3" />
         <p className="text-[13px] text-red-400 mb-3">{error}</p>
-        <button onClick={fetchRepo} className="text-[12px] text-dm-text-3 hover:text-dm-text-1 transition-colors flex items-center gap-1 mx-auto">
+        <button onClick={refresh} className="text-[12px] text-dm-text-3 hover:text-dm-text-1 transition-colors flex items-center gap-1 mx-auto">
           <RefreshCw className="h-3 w-3" /> Retry
         </button>
       </div>
@@ -291,16 +140,12 @@ export default function RepoPage() {
   const handleDelete = async () => {
     if (!confirmDel) { setConfirmDel(true); return; }
     setDeleting(true);
-    try { await deleteRepo(id); router.push("/"); } catch { setDeleting(false); setConfirmDel(false); }
+    try { await remove(); router.push("/"); } catch { setDeleting(false); setConfirmDel(false); }
   };
 
   const handleReindex = async () => {
     setReindexing(true);
-    try {
-      const updated = await reindexRepo(id);
-      setRepo(updated);
-      startStatusStream();
-    } finally { setReindexing(false); }
+    try { await reindex(); } finally { setReindexing(false); }
   };
 
   return (
@@ -358,14 +203,31 @@ export default function RepoPage() {
             </div>
 
             <div className="flex-1 overflow-hidden flex">
-              <ConversationSidebar conversations={conversations} activeId={activeConvId} onSelect={handleSelectConversation} onNew={handleNewConversation} onDeleted={handleConversationDeleted} onRenamed={handleConversationRenamed} mobileOpen={sidebarOpen} onMobileClose={() => setSidebarOpen(false)} />
+              <ConversationSidebar
+                conversations={conversations.conversations}
+                activeId={conversations.activeId}
+                onSelect={conversations.open}
+                onNew={conversations.startNew}
+                onDelete={conversations.remove}
+                onRename={conversations.rename}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+              />
               <div className="flex-1 overflow-hidden">
-                {convLoading ? (
+                {conversations.loading ? (
                   <div className="flex items-center justify-center h-full text-dm-text-3 gap-2">
                     <Loader2 className="h-4 w-4 animate-spin" /><span className="text-[13px]">Loading…</span>
                   </div>
                 ) : (
-                  <ChatInterface key={loadedConv?.id ?? "new"} repoId={repo.id} repoName={repoPath} conversationId={activeConvId ?? undefined} loadedConversation={loadedConv ?? undefined} onConversationCreated={handleConversationCreated} onMessagesSaved={refreshConversations} />
+                  <ChatInterface
+                    key={conversations.chatKey}
+                    repoId={repo.id}
+                    repoName={repoPath}
+                    conversationId={conversations.activeId ?? undefined}
+                    loadedConversation={conversations.loaded ?? undefined}
+                    onConversationCreated={conversations.addCreated}
+                    onMessagesSaved={conversations.refresh}
+                  />
                 )}
               </div>
             </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   Send,
   Loader2,
@@ -8,27 +8,15 @@ import {
   Download,
 } from "lucide-react";
 import { exportConversationMarkdown } from "@/lib/api";
-import {
-  createStreamWatchdog,
-  STREAM_DEADLINE_MS,
-  STREAM_INACTIVITY_MS,
-  streamTimeoutMessage,
-} from "@/lib/streamWatchdog";
 import type {
-  ChatMessage,
-  Citation,
   ContextChunk,
   ConversationOut,
   ConversationWithMessages,
 } from "@/lib/types";
-import {
-  queryStream,
-  createConversation,
-  conversationQueryStream,
-} from "@/lib/api";
 import { EmptyState } from "./chat/EmptyState";
 import { MessageBubble, RateLimitBubble } from "./chat/MessageBubble";
 import { ContextPanel } from "./ContextPanel";
+import { useChat } from "@/hooks/useChat";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 
 /* ─── Thinking indicator ─────────────────────────────────────── */
@@ -72,9 +60,9 @@ interface Props {
   /** Pre-loaded messages from a past conversation (for display on resume). */
   loadedConversation?: ConversationWithMessages;
   /** Called once on first message of a new session — passes the new ConversationOut. */
-  onConversationCreated?: (conv: ConversationOut) => void;
+  onConversationCreated: (conv: ConversationOut) => void;
   /** Called after a message pair is persisted (to refresh sidebar counts). */
-  onMessagesSaved?: () => void;
+  onMessagesSaved: () => void;
 }
 
 export function ChatInterface({
@@ -85,65 +73,33 @@ export function ChatInterface({
   onConversationCreated,
   onMessagesSaved,
 }: Props) {
-  // Seed messages from a loaded past conversation
-  const seedMessages = (): ChatMessage[] => {
-    if (!loadedConversation) return [];
-    return loadedConversation.messages.map((m, index) => ({
-      id: m.id,
-      role: m.role as "user" | "assistant",
-      content: m.content,
-      citations: m.citations as Citation[],
-      contexts: m.contexts ?? [],
-      confidence: m.confidence ?? null,
-      confidence_label: m.confidence_label ?? null,
-      streaming: false,
-      interrupted: m.interrupted ?? false,
-      responseInterrupted:
-        m.role === "user" &&
-        (!loadedConversation.messages[index + 1] ||
-          loadedConversation.messages[index + 1].role === "user"),
-      timestamp: new Date(m.created_at),
-    }));
-  };
-
-  const [messages, setMessages] = useState<ChatMessage[]>(seedMessages);
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
   const [activeCitation, setActiveCitation] = useState<number | null>(null);
   const [panelContexts, setPanelContexts] = useState<ContextChunk[] | null>(
     null,
   );
-  // Tracks the active conversation ID for the current session
-  const activeConvIdRef = useRef<string | null>(conversationId ?? null);
-
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
-  // Keeps any partial answer (flagged interrupted); shows `fallback` only when nothing arrived.
-  function markMessageFailed(id: string, fallback: string, extra?: Partial<ChatMessage>) {
-    setMessages((m) =>
-      m.map((msg) =>
-        msg.id === id
-          ? {
-              ...msg,
-              ...extra,
-              role: msg.content ? "assistant" as const : "error" as const,
-              content: msg.content || fallback,
-              streaming: false,
-              interrupted: !!msg.content,
-            }
-          : msg,
-      ),
-    );
-  }
+  const closePanel = () => {
+    setPanelContexts(null);
+    setActiveCitation(null);
+  };
 
-  // Hydrate when the API-loaded conversation arrives or changes after mount.
-  useEffect(() => {
-    if (!loadedConversation) return;
-    setMessages(seedMessages());
-    activeConvIdRef.current = loadedConversation.id;
-  }, [loadedConversation, conversationId]);
+  const { messages, loading, rateLimitWaits, send, retry } = useChat({
+    repoId,
+    conversationId,
+    loadedConversation,
+    onConversationCreated,
+    onMessagesSaved,
+    onStart: () => {
+      setInput("");
+      closePanel();
+    },
+    onEnd: () => {
+      setTimeout(() => inputRef.current?.focus(), 80);
+    },
+  });
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -152,244 +108,8 @@ export function ChatInterface({
   // `/` focuses chat, Escape closes context panel
   useKeyboardShortcuts({
     onFocusChat: () => inputRef.current?.focus(),
-    onEscape: () => {
-      setPanelContexts(null);
-      setActiveCitation(null);
-    },
+    onEscape: closePanel,
   });
-
-  /* ── Standard RAG send — real token streaming ─────────────── */
-  const sendRag = useCallback(
-    async (question: string, replaceAssistantId?: string) => {
-      // Cancel any previous stream
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      const ragMsgId = crypto.randomUUID();
-
-      setMessages((m) => {
-        if (replaceAssistantId) {
-          const replacement = m.map((msg) =>
-            msg.id === replaceAssistantId
-              ? {
-                  ...msg,
-                  role: "assistant" as const,
-                  content: "",
-                  citations: [],
-                  contexts: [],
-                  confidence: null,
-                  rewritten_queries: [],
-                  streaming: true,
-                  interrupted: false,
-                }
-              : msg,
-          );
-          return replacement.some((msg) => msg.id === replaceAssistantId)
-            ? replacement
-            : [
-                ...replacement,
-                {
-                  id: replaceAssistantId,
-                  role: "assistant" as const,
-                  content: "",
-                  citations: [],
-                  contexts: [],
-                  confidence: null,
-                  rewritten_queries: [],
-                  streaming: true,
-                  timestamp: new Date(),
-                },
-              ];
-        }
-        return [
-          ...m,
-          {
-            id: crypto.randomUUID(),
-            role: "user" as const,
-            content: question,
-            timestamp: new Date(),
-          },
-          {
-            id: ragMsgId,
-            role: "assistant" as const,
-            content: "",
-            confidence: null,
-            streaming: true,
-            timestamp: new Date(),
-          },
-        ];
-      });
-      const targetMsgId = replaceAssistantId ?? ragMsgId;
-      setInput("");
-      setLoading(true);
-      setActiveCitation(null);
-      setPanelContexts(null);
-
-      let receivedDone = false;
-      let receivedError = false;
-      const watchdog = createStreamWatchdog({
-        inactivityMs: STREAM_INACTIVITY_MS,
-        deadlineMs: STREAM_DEADLINE_MS,
-        onTimeout: (reason) => {
-          console.warn(`[RAG] stream ${reason} timeout — aborting`);
-          receivedError = true;
-          markMessageFailed(targetMsgId, streamTimeoutMessage(reason));
-          setLoading(false);
-          controller.abort();
-        },
-      });
-      try {
-        let newlyCreatedConversation: ConversationOut | undefined;
-        // Create a conversation on the first message if we don't have one yet
-        if (!activeConvIdRef.current) {
-          try {
-            const conv = await createConversation(
-              repoId,
-              question.slice(0, 80),
-            );
-            activeConvIdRef.current = conv.id;
-            newlyCreatedConversation = conv;
-          } catch {
-            /* if conv creation fails, fall through to stateless streaming */
-          }
-        }
-
-        const streamFn = activeConvIdRef.current
-          ? (onEvent: Parameters<typeof queryStream>[2], signal: AbortSignal) =>
-              conversationQueryStream(
-                repoId,
-                activeConvIdRef.current!,
-                question,
-                onEvent,
-                signal,
-              )
-          : (onEvent: Parameters<typeof queryStream>[2], signal: AbortSignal) =>
-              queryStream(repoId, question, onEvent, signal);
-
-        const streamPromise = streamFn((evt) => {
-          watchdog.onEvent();
-          if (evt.type === "meta") {
-            // Retrieval done — citations and contexts available immediately
-            setMessages((m) =>
-              m.map((msg) =>
-                msg.id === targetMsgId
-                  ? {
-                      ...msg,
-                      citations: evt.citations ?? [],
-                      contexts: evt.contexts ?? [],
-                      confidence: evt.confidence ?? null,
-                      confidence_label: evt.confidence_label ?? null,
-                      rewritten_queries: evt.rewritten_queries ?? [],
-                    }
-                  : msg,
-              ),
-            );
-          } else if (evt.type === "meta_update") {
-            setMessages((m) =>
-              m.map((msg) =>
-                msg.id === targetMsgId
-                  ? {
-                      ...msg,
-                      confidence: evt.confidence ?? null,
-                      confidence_label: evt.confidence_label ?? null,
-                    }
-                  : msg,
-              ),
-            );
-          } else if (evt.type === "token") {
-            // Append token to content — real streaming, no typewriter simulation
-            setMessages((m) =>
-              m.map((msg) =>
-                msg.id === targetMsgId
-                  ? { ...msg, content: msg.content + (evt.text ?? "") }
-                  : msg,
-              ),
-            );
-          } else if (evt.type === "replace") {
-            // Same answer with model citation markers turned into [file:start-end].
-            setMessages((m) =>
-              m.map((msg) =>
-                msg.id === targetMsgId ? { ...msg, content: evt.text ?? msg.content } : msg,
-              ),
-            );
-          } else if (evt.type === "done") {
-            receivedDone = true;
-            setMessages((m) =>
-              m.map((msg) =>
-                msg.id === targetMsgId ? { ...msg, streaming: false } : msg,
-              ),
-            );
-            onMessagesSaved?.();
-          } else if (evt.type === "rate_limit") {
-            receivedError = true;
-            setMessages((m) =>
-              m.map((msg) =>
-                msg.id === targetMsgId
-                  ? {
-                      ...msg,
-                      role: "rate_limit" as const,
-                      retry_after: evt.retry_after ?? 60,
-                      content: evt.content ?? "Rate limited",
-                      streaming: false,
-                    }
-                  : msg,
-              ),
-            );
-          } else if (evt.type === "error") {
-            receivedError = true;
-            markMessageFailed(targetMsgId, evt.content ?? "Something went wrong. Please try again.");
-          }
-        }, controller.signal);
-        // Start the stream request on the new conversation before switching the page's
-        // active conversation state. The stream callback is now bound to this component.
-        if (newlyCreatedConversation) onConversationCreated?.(newlyCreatedConversation);
-        await streamPromise;
-        if (!receivedDone && !receivedError) {
-          console.warn("[RAG] stream ended without done/error event");
-          markMessageFailed(targetMsgId, "Connection lost — the stream ended unexpectedly. Please try again.");
-        }
-      } catch (err) {
-        if ((err as Error).name === "AbortError") return;
-        console.error("[RAG] stream exception:", err);
-        setLoading(false);
-        markMessageFailed(targetMsgId, `Something went wrong: ${(err as Error).message ?? "unknown error"}`);
-      } finally {
-        watchdog.stop();
-        setLoading(false);
-        setTimeout(() => inputRef.current?.focus(), 80);
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [repoId, onConversationCreated, onMessagesSaved],
-  );
-
-  const send = useCallback(
-    (question: string) => {
-      if (!question.trim() || loading) return;
-      sendRag(question.trim());
-    },
-    [loading, sendRag],
-  );
-
-  const retryInPlace = useCallback(
-    (question: string, assistantId: string) => {
-      if (!question.trim() || loading) return;
-      const assistantMessage = messages.find((msg) => msg.id === assistantId);
-      if (
-        assistantMessage?.role === "error" ||
-        (assistantMessage?.role === "assistant" &&
-          (assistantMessage.interrupted ||
-            (!assistantMessage.content && assistantMessage.streaming === false)))
-      ) {
-        setMessages((current) =>
-          current.filter((msg) => msg.id !== assistantId),
-        );
-      }
-      sendRag(question.trim(), assistantId);
-    },
-    [loading, messages, sendRag],
-  );
 
   const openPanel = (contexts: ContextChunk[], citIdx = 0) => {
     setPanelContexts([...contexts]);
@@ -409,15 +129,17 @@ export function ChatInterface({
         {/* Messages */}
         <div className="flex-1 overflow-y-auto px-4 py-6 space-y-6">
           {messages.length === 0 ? (
-            <EmptyState repoName={repoName} onSuggest={(q) => send(q)} />
+            <EmptyState repoName={repoName} onSuggest={send} />
           ) : (
-            messages.map((msg, index) => {
+            messages.map((msg) => {
               // Rate limit messages get their own specialised component
               if (msg.role === "rate_limit") {
                 return (
                   <RateLimitBubble
                     key={msg.id}
                     retryAfter={msg.retry_after ?? 60}
+                    remaining={rateLimitWaits[msg.id] ?? 0}
+                    onRetry={() => retry(msg.id)}
                   />
                 );
               }
@@ -425,39 +147,7 @@ export function ChatInterface({
                 <MessageBubble
                   key={msg.id}
                   msg={msg}
-                  onRetry={(question) => {
-                    if (msg.role === "user") {
-                      const followingMessage = messages[index + 1];
-                      if (
-                        followingMessage &&
-                        followingMessage.role !== "user" &&
-                        followingMessage.role !== "rate_limit"
-                      ) {
-                        retryInPlace(msg.content || question, followingMessage.id);
-                      } else if (
-                        msg.responseInterrupted ||
-                        msg.interrupted ||
-                        (!msg.content && msg.streaming === false)
-                      ) {
-                        send(msg.content || question);
-                      }
-                      return;
-                    }
-
-                    const previousUser = messages
-                      .slice(0, index)
-                      .reverse()
-                      .find((candidate) => candidate.role === "user");
-                    const retryQuestion = previousUser?.content;
-                    if (
-                      retryQuestion &&
-                      (msg.role === "error" ||
-                        msg.interrupted ||
-                        (!msg.content && msg.streaming === false))
-                    ) {
-                      retryInPlace(retryQuestion, msg.id);
-                    }
-                  }}
+                  onRetry={() => retry(msg.id)}
                   activeCitation={activeCitation}
                   onCitationClick={(i) => {
                     // Use this rendered message's restored contexts directly. The
@@ -578,10 +268,7 @@ export function ChatInterface({
           <ContextPanel
             contexts={panelContexts}
             focusedIndex={activeCitation ?? undefined}
-            onClose={() => {
-              setPanelContexts(null);
-              setActiveCitation(null);
-            }}
+            onClose={closePanel}
           />
         </div>
       )}

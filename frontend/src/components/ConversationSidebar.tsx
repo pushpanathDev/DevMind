@@ -11,7 +11,6 @@ import {
   Clock,
   Pencil,
 } from "lucide-react";
-import { deleteConversation, renameConversation } from "@/lib/api";
 import type { ConversationOut } from "@/lib/types";
 import { timeAgo } from "@/lib/utils";
 
@@ -20,8 +19,8 @@ interface Props {
   activeId: string | null;
   onSelect: (conv: ConversationOut) => void;
   onNew: () => void;
-  onDeleted: (id: string) => void;
-  onRenamed: (id: string, title: string) => void;
+  onDelete: (id: string) => Promise<void>;
+  onRename: (id: string, title: string) => Promise<void>;
   mobileOpen?: boolean;
   onMobileClose?: () => void;
 }
@@ -31,8 +30,8 @@ export function ConversationSidebar({
   activeId,
   onSelect,
   onNew,
-  onDeleted,
-  onRenamed,
+  onDelete,
+  onRename,
   mobileOpen = false,
   onMobileClose,
 }: Props) {
@@ -49,16 +48,11 @@ export function ConversationSidebar({
     onMobileClose?.();
   };
 
-  const handleDelete = async (
-    e: React.MouseEvent,
-    id: string,
-    repoId: string,
-  ) => {
+  const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setDeletingId(id);
     try {
-      await deleteConversation(repoId, id);
-      onDeleted(id);
+      await onDelete(id);
     } finally {
       setDeletingId(null);
     }
@@ -83,15 +77,11 @@ export function ConversationSidebar({
     renameInFlightRef.current = conv.id;
     setSavingRenameId(conv.id);
     try {
-      const updated = await renameConversation(conv.repo_id, conv.id, title);
-      onRenamed(conv.id, updated.title);
-      setEditingId(null);
-      setEditTitle(updated.title);
+      await onRename(conv.id, title);
     } catch {
-      // The list still has the original title until the request succeeds.
-      setEditTitle(conv.title);
-      setEditingId(null);
+      // The list still has the original title.
     } finally {
+      setEditingId(null);
       renameInFlightRef.current = null;
       setSavingRenameId(null);
     }
@@ -291,9 +281,7 @@ export function ConversationSidebar({
 
                         {isActive && deletingId !== conv.id && (
                           <button
-                            onClick={(e) =>
-                              handleDelete(e, conv.id, conv.repo_id)
-                            }
+                            onClick={(e) => handleDelete(e, conv.id)}
                             className="h-5 w-5 rounded flex items-center justify-center text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors opacity-100"
                             title="Delete conversation"
                             aria-label={`Delete ${conv.title}`}

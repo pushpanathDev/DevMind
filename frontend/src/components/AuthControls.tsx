@@ -3,9 +3,8 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
-import { fetchCurrentUser } from "@/lib/api";
-import { clearToken, isAuthenticated } from "@/lib/auth";
-import type { User } from "@/lib/types";
+import { useUser } from "@/hooks/useUser";
+import { isAuthenticated } from "@/lib/auth";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -31,22 +30,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
 }
 
 export function UserProfile() {
-  const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
-
-  useEffect(() => {
-    if (!isAuthenticated()) return;
-    fetchCurrentUser()
-      .then((currentUser) => {
-        if (currentUser) setUser(currentUser);
-      })
-      .catch(() => setUser(null));
-  }, []);
-
-  const signOut = () => {
-    clearToken();
-    router.replace("/login");
-  };
+  const { user, signOut } = useUser();
 
   if (!user) return null;
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight, Loader2, AlertCircle,
@@ -9,7 +9,8 @@ import {
   FileCode2, Hash, ChevronRight, Globe, Sparkles,
   Database,
 } from "lucide-react";
-import { createRepo, listRepos, deleteRepo, reindexRepo, ApiError } from "@/lib/api";
+import { useRepos } from "@/hooks/useRepos";
+import { ApiError } from "@/lib/api";
 import type { Repo } from "@/lib/types";
 import { AnimatedBackground } from "@/components/AnimatedBackground";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -38,12 +39,18 @@ function AnimatedNumber({ value }: { value: number }) {
 }
 
 /* ── Repo card ────────────────────────────────────────────── */
-function RepoCard({ repo, onDeleted }: { repo: Repo; onDeleted: (id: string) => void }) {
+interface RepoCardProps {
+  repo: Repo;
+  /** The repo is being deleted: the card is collapsed. */
+  collapsed: boolean;
+  onDelete: (repo: Repo) => Promise<void>;
+  onReindex: (id: string) => Promise<Repo>;
+}
+
+function RepoCard({ repo, collapsed, onDelete, onReindex }: RepoCardProps) {
   const router = useRouter();
   const slug = repoSlug(repo.git_url);
   const [owner, name] = slug.split("/");
-  const [removing, setRemoving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [reindexing, setReindexing] = useState(false);
   const busy = repo.status === "indexing" || repo.status === "pending";
@@ -52,17 +59,14 @@ function RepoCard({ repo, onDeleted }: { repo: Repo; onDeleted: (id: string) => 
     e.stopPropagation();
     if (busy || reindexing) return;
     setReindexing(true);
-    try { await reindexRepo(repo.id); } catch {}
+    try { await onReindex(repo.id); } catch {}
     setReindexing(false);
     router.push(`/repos/${repo.id}`);
   };
 
-  const handleDeleteConfirmed = async () => {
+  const handleDeleteConfirmed = () => {
     setShowConfirm(false);
-    setDeleting(true);
-    setRemoving(true);
-    try { await deleteRepo(repo.id); } catch { setRemoving(false); setDeleting(false); return; }
-    setTimeout(() => onDeleted(repo.id), 350);
+    void onDelete(repo);
   };
 
   const statusColor = {
@@ -104,11 +108,12 @@ function RepoCard({ repo, onDeleted }: { repo: Repo; onDeleted: (id: string) => 
         </div>
       )}
 
-      <div style={{ transition: "opacity 0.35s ease, transform 0.35s ease", opacity: removing ? 0 : 1, transform: removing ? "scale(0.97) translateY(-4px)" : "none" }}>
+      <div className={`grid transition-[grid-template-rows,opacity] duration-[250ms] ease-out motion-reduce:transition-none ${collapsed ? "grid-rows-[0fr] opacity-0 pointer-events-none" : "grid-rows-[1fr] opacity-100"}`}>
+      <div className={`min-h-0 ${collapsed ? "overflow-hidden" : ""}`}>
+      <div className="pb-2">
         <div
-          onClick={() => !deleting && router.push(`/repos/${repo.id}`)}
-          className={`group relative rounded-xl border bg-dm-surface transition-all duration-200 cursor-pointer overflow-hidden
-            ${deleting ? "border-red-500/15 opacity-50" : "border-dm-border hover:border-dm-border-hover hover:shadow-card hover:bg-dm-elevated/30"}`}
+          onClick={() => router.push(`/repos/${repo.id}`)}
+          className="group relative rounded-xl border border-dm-border bg-dm-surface transition-all duration-200 cursor-pointer overflow-hidden hover:border-dm-border-hover hover:shadow-card hover:bg-dm-elevated/30"
         >
           {/* Subtle top accent line on hover */}
           <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-dm-accent/0 to-transparent group-hover:via-dm-accent/40 transition-all duration-300" />
@@ -117,16 +122,13 @@ function RepoCard({ repo, onDeleted }: { repo: Repo; onDeleted: (id: string) => 
             {/* Top row: icon + name + status + actions */}
             <div className="flex items-start gap-3">
               <div className="h-9 w-9 rounded-lg bg-dm-elevated border border-dm-border flex items-center justify-center flex-shrink-0 group-hover:border-dm-accent/20 transition-colors">
-                {deleting
-                  ? <Loader2 className="h-4 w-4 animate-spin text-dm-text-3" />
-                  : <GitBranch className="h-4 w-4 text-dm-text-3 group-hover:text-dm-accent transition-colors" />
-                }
+                <GitBranch className="h-4 w-4 text-dm-text-3 group-hover:text-dm-accent transition-colors" />
               </div>
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[11px] text-dm-text-3 truncate">{owner}/</span>
-                  <span className={`text-[13px] font-semibold truncate ${deleting ? "line-through text-dm-text-3" : "text-dm-text-1"}`}>{name}</span>
+                  <span className="text-[13px] font-semibold truncate text-dm-text-1">{name}</span>
                 </div>
                 <div className="flex items-center gap-2 mt-1">
                   <span className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${statusColor}`} />
@@ -140,8 +142,7 @@ function RepoCard({ repo, onDeleted }: { repo: Repo; onDeleted: (id: string) => 
               </div>
 
               {/* Action buttons */}
-              {!deleting && (
-                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+              <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
                   <button onClick={handleReindex} title="Re-index"
                     className={`p-1.5 rounded-md transition-colors ${busy || reindexing ? "opacity-30 pointer-events-none" : "text-dm-text-3 hover:text-dm-text-1 hover:bg-dm-elevated"}`}>
                     <RotateCcw className={`h-3.5 w-3.5 ${reindexing ? "animate-spin" : ""}`} />
@@ -150,12 +151,11 @@ function RepoCard({ repo, onDeleted }: { repo: Repo; onDeleted: (id: string) => 
                     className="p-1.5 rounded-md text-dm-text-3 hover:text-red-400 hover:bg-red-500/10 transition-colors">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
-                </div>
-              )}
+              </div>
             </div>
 
             {/* Bottom row: stats */}
-            {!deleting && repo.status !== "failed" && (repo.chunk_count > 0 || repo.file_count > 0) && (
+            {repo.status !== "failed" && (repo.chunk_count > 0 || repo.file_count > 0) && (
               <div className="mt-3 pt-3 border-t border-dm-border/50 flex items-center gap-4">
                 {repo.chunk_count > 0 && (
                   <div className="flex items-center gap-1.5 text-[11px] text-dm-text-3">
@@ -189,6 +189,8 @@ function RepoCard({ repo, onDeleted }: { repo: Repo; onDeleted: (id: string) => 
             )}
           </div>
         </div>
+      </div>
+      </div>
       </div>
     </>
   );
@@ -226,7 +228,7 @@ const FEATURES = [
   },
   {
     icon: Search,
-    title: "Self-healing retrieval",
+    title: "Search by meaning",
     desc: "Hybrid keyword and semantic search finds code even when your words differ from the code's.",
     accent: "text-cyan-400",
     bg: "bg-cyan-500/5 border-cyan-500/10",
@@ -239,21 +241,8 @@ export default function HomePage() {
   const [url, setUrl]           = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError]       = useState<string | null>(null);
-  const [repos, setRepos]       = useState<Repo[]>([]);
-  const [loadingRepos, setLoadingRepos] = useState(true);
+  const { repos, loading, loadFailed, slow, collapsedIds, deleteError, reload, add, remove, reindex } = useRepos();
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const fetchRepos = useCallback(async () => {
-    try { setRepos(await listRepos()); } catch {} finally { setLoadingRepos(false); }
-  }, []);
-
-  useEffect(() => { fetchRepos(); }, [fetchRepos]);
-
-  useEffect(() => {
-    const hasActive = repos.some((r) => r.status === "indexing" || r.status === "pending");
-    const iv = setInterval(fetchRepos, hasActive ? 4_000 : 30_000);
-    return () => clearInterval(iv);
-  }, [fetchRepos, repos]);
 
   const handleSubmit = async () => {
     const trimmed = url.trim();
@@ -261,7 +250,7 @@ export default function HomePage() {
     setError(null);
     setSubmitting(true);
     try {
-      const repo = await createRepo(trimmed);
+      const repo = await add(trimmed);
       router.push(`/repos/${repo.id}`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not reach the server. It may be waking up, try again in a minute.");
@@ -270,9 +259,11 @@ export default function HomePage() {
     }
   };
 
-  const totalChunks = repos.reduce((s, r) => s + r.chunk_count, 0);
-  const totalFiles  = repos.reduce((s, r) => s + r.file_count, 0);
-  const readyCount  = repos.filter((r) => r.status === "ready").length;
+  // Repos being deleted no longer count.
+  const shown = repos.filter((r) => !collapsedIds.includes(r.id));
+  const totalChunks = shown.reduce((s, r) => s + r.chunk_count, 0);
+  const totalFiles  = shown.reduce((s, r) => s + r.file_count, 0);
+  const readyCount  = shown.filter((r) => r.status === "ready").length;
 
   return (
     <main className="relative min-h-screen">
@@ -299,7 +290,7 @@ export default function HomePage() {
           </h1>
 
           <p className="text-[15px] text-dm-text-3 leading-relaxed mb-10 max-w-lg">
-            Drop a GitHub URL. DevMind clones, parses every file with{" "}
+            Drop a GitHub URL. DevMind clones it, parses the code with{" "}
             <code className="text-[12px] font-mono text-dm-text-1 bg-dm-elevated rounded px-1.5 py-0.5 border border-dm-border">tree-sitter</code>,
             builds a hybrid retrieval index, and answers with exact{" "}
             <code className="text-[12px] font-mono text-dm-text-1 bg-dm-elevated rounded px-1.5 py-0.5 border border-dm-border">file:line</code> citations.
@@ -355,11 +346,11 @@ export default function HomePage() {
         </section>
 
         {/* ── Stats row ─────────────────────────────────── */}
-        {repos.length > 0 && (
+        {shown.length > 0 && (
           <section className="pb-10">
             <div className="grid grid-cols-4 gap-2.5">
               {[
-                { label: "Repos", value: repos.length,  icon: GitBranch },
+                { label: "Repos", value: shown.length,  icon: GitBranch },
                 { label: "Chunks", value: totalChunks,  icon: Database },
                 { label: "Files",  value: totalFiles,   icon: FileCode2 },
                 { label: "Ready",  value: readyCount,   icon: Zap },
@@ -382,30 +373,49 @@ export default function HomePage() {
             <h2 className="text-[11px] font-semibold uppercase tracking-widest text-dm-text-3">
               Repositories
             </h2>
-            {!loadingRepos && repos.length > 0 && (
-              <span className="text-[11px] font-mono text-dm-text-3/50">{repos.length} indexed</span>
+            {!loading && shown.length > 0 && (
+              <span className="text-[11px] font-mono text-dm-text-3/50">{shown.length} indexed</span>
             )}
           </div>
 
-          {loadingRepos ? (
+          {deleteError && (
+            <div className="flex items-center gap-2 rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2.5 mb-3 text-[12px] text-red-400 animate-fade-up">
+              <AlertCircle className="h-3.5 w-3.5 flex-shrink-0" />{deleteError}
+            </div>
+          )}
+
+          {loading ? (
             <div className="flex items-center justify-center py-16 text-dm-text-3 gap-2">
               <Loader2 className="h-4 w-4 animate-spin" />
-              <span className="text-[13px]">Connecting to backend…</span>
+              {slow && <span className="text-[13px]">The server is waking up. This can take a minute…</span>}
             </div>
-          ) : repos.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-dm-border py-16 text-center">
-              <div className="h-12 w-12 rounded-xl bg-dm-elevated border border-dm-border flex items-center justify-center mx-auto mb-4">
-                <GitBranch className="h-5 w-5 text-dm-text-3/50" />
-              </div>
-              <p className="text-[14px] font-medium text-dm-text-2 mb-1">No repositories yet</p>
-              <p className="text-[12px] text-dm-text-3/60">Paste a GitHub URL above to index your first codebase</p>
+          ) : loadFailed && repos.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-red-500/20 py-16 text-center">
+              <AlertCircle className="h-5 w-5 text-red-400 mx-auto mb-3" />
+              <p className="text-[14px] font-medium text-dm-text-2 mb-3">Could not load your repositories</p>
+              <button onClick={reload}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-dm-border px-3 py-1.5 text-[12px] font-medium text-dm-text-2 hover:bg-dm-elevated transition-colors">
+                <RotateCcw className="h-3 w-3" /> Try again
+              </button>
             </div>
           ) : (
-            <div className="space-y-2">
-              {repos.map((r) => (
-                <RepoCard key={r.id} repo={r} onDeleted={(id) => setRepos((p) => p.filter((rp) => rp.id !== id))} />
-              ))}
-            </div>
+            <>
+              {shown.length === 0 && (
+                <div className="rounded-xl border border-dashed border-dm-border py-16 text-center">
+                  <div className="h-12 w-12 rounded-xl bg-dm-elevated border border-dm-border flex items-center justify-center mx-auto mb-4">
+                    <GitBranch className="h-5 w-5 text-dm-text-3/50" />
+                  </div>
+                  <p className="text-[14px] font-medium text-dm-text-2 mb-1">No repositories yet</p>
+                  <p className="text-[12px] text-dm-text-3/60">Paste a GitHub URL above to index your first codebase</p>
+                </div>
+              )}
+              {/* Each card has 8px of padding below it, so the last one is pulled back up. */}
+              <div className="-mb-2">
+                {repos.map((r) => (
+                  <RepoCard key={r.id} repo={r} collapsed={collapsedIds.includes(r.id)} onDelete={remove} onReindex={reindex} />
+                ))}
+              </div>
+            </>
           )}
         </section>
 

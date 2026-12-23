@@ -47,11 +47,13 @@ export interface ContextChunk {
 
 // ---------- Phase 2 W4: Conversations ----------
 
+export type ConversationMode = "rag" | "agent";
+
 export interface ConversationOut {
   id: string;
   repo_id: string;
   title: string;
-  mode: string;
+  mode: ConversationMode;
   message_count: number;
   created_at: string;
   updated_at: string;
@@ -67,6 +69,7 @@ export interface ConvMessageOut {
   confidence?: number | null;
   confidence_label?: string | null;
   interrupted?: boolean;
+  step_count?: number | null;
   created_at: string;
 }
 
@@ -76,17 +79,36 @@ export interface ConversationWithMessages extends ConversationOut {
 
 // ---------- Phase 2 W3: Query streaming ----------
 
+/** One step of the agent, sent while it searches the code. */
+export interface AgentStep {
+  number: number;
+  action: string;
+  detail: string;
+  found: string;
+  seconds: number;
+}
+
+/** How an agent run ended, sent once after its last step. */
+export interface AgentResult {
+  stopped: string;
+  steps: number;
+  seconds: number;
+  fallback: boolean;
+}
+
 export type QueryStreamEventType =
   | "meta"
   | "meta_update" // confidence and label replaced after the answer (null hides the badge)
   | "token"
   | "replace" // full answer text with citations fixed, sent once after the last token
   | "status"
+  | "agent_step" // carries the AgentStep fields
+  | "agent_done" // carries the AgentResult fields
   | "error"
   | "done"
   | "rate_limit";
 
-export interface QueryStreamEvent {
+export interface QueryStreamEvent extends Partial<AgentStep>, Partial<AgentResult> {
   type: QueryStreamEventType;
   /** Emitted once before tokens start — contains citations + full context chunks */
   citations?: Citation[];
@@ -121,6 +143,12 @@ export interface ChatMessage {
   confidence_label?: string | null;
   /** follow-up question rewritten from chat history */
   rewritten_queries?: string[];
+  /** Agent steps in the order they arrived; not saved with the conversation */
+  agent_steps?: AgentStep[];
+  /** How the agent run ended; not saved with the conversation */
+  agent_result?: AgentResult;
+  /** Number of agent steps saved with the answer */
+  step_count?: number | null;
   /** Rate limit — seconds until Groq allows a retry */
   retry_after?: number;
   /** The conversation ended before an assistant response was saved. */

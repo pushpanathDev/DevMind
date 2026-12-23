@@ -9,6 +9,7 @@
  */
 
 import type {
+  ConversationMode,
   ConversationOut,
   ConversationWithMessages,
   QueryStreamEvent,
@@ -163,10 +164,11 @@ export const reindexRepo = (id: string) =>
 export async function createConversation(
   repoId: string,
   title: string = "New Conversation",
+  mode: ConversationMode = "rag",
 ): Promise<ConversationOut> {
   return request<ConversationOut>(`/repos/${repoId}/conversations`, {
     method: "POST",
-    body: JSON.stringify({ title, mode: "rag" }),
+    body: JSON.stringify({ title, mode }),
   });
 }
 
@@ -193,6 +195,12 @@ export async function deleteConversation(repoId: string, convId: string): Promis
   await request<void>(`/repos/${repoId}/conversations/${convId}`, { method: "DELETE" });
 }
 
+/** mode: "rag" or "agent". retry: the question is asked again and is not saved twice. */
+interface StreamOptions {
+  mode?: ConversationMode;
+  retry?: boolean;
+}
+
 /** Stream RAG answer inside a conversation (persists both turns in DB). */
 export async function conversationQueryStream(
   repoId: string,
@@ -200,11 +208,12 @@ export async function conversationQueryStream(
   question: string,
   onEvent: (evt: QueryStreamEvent) => void,
   signal?: AbortSignal,
+  options: StreamOptions = {},
 ): Promise<void> {
   const res = await fetchWithAuth(`${STREAM_BASE}/repos/${repoId}/conversations/${convId}/query/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, mode: options.mode, retry: options.retry }),
     signal,
   });
   if (res.status === 401) return;
@@ -236,11 +245,12 @@ export async function queryStream(
   question: string,
   onEvent: (evt: QueryStreamEvent) => void,
   signal?: AbortSignal,
+  options: StreamOptions = {},
 ): Promise<void> {
   const res = await fetchWithAuth(`${STREAM_BASE}/repos/${id}/query/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, mode: options.mode, retry: options.retry }),
     signal,
   });
 

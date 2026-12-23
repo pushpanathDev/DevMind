@@ -1,0 +1,89 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createRepo, deleteRepo, listRepos, reindexRepo } from "@/lib/api";
+import { useUser } from "@/hooks/useUser";
+import type { Repo } from "@/lib/types";
+
+const ACTIVE_POLL_MS = 4_000;
+const IDLE_POLL_MS = 30_000;
+const SLOW_AFTER_MS = 3_000;
+/** A deleted card collapses this long before the server has answered. */
+const COLLAPSE_MS = 250;
+const MESSAGE_MS = 6_000;
+
+/** The user's repos, polled faster while one of them is being indexed. */
+export function useRepos() {
+  const { user, loading: userLoading } = useUser();
+  const [repos, setRepos] = useState<Repo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  /** True once the first request has taken longer than 3 seconds. */
+  const [slow, setSlow] = useState(false);
+  /** Repos being deleted: their cards are collapsed but still in the list. */
+  const [collapsedIds, setCollapsedIds] = useState<string[]>([]);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  // Deleted on the server: a slow poll must not bring them back.
+  const deletedRef = useRef<Set<string>>(new Set());
+
+  const refresh = useCallback(async () => {
+    try {
+      const list = (await listRepos()) ?? [];
+      const kept: Repo[] = [];
+      for (const repo of list) {
+        if (!deletedRef.current.has(repo.id)) kept.push(repo);
+      }
+      setRepos(kept);
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // Load after the sign-in is known, and again when another user signs in.
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userLoading) void refresh();
+  }, [refresh, userId, userLoading]);
+
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [loading]);
+
+  useEffect(() => {
+    const hasActive = repos.some((r) => r.status === "indexing" || r.status === "pending");
+    const timer = setInterval(refresh, hasActive ? ACTIVE_POLL_MS : IDLE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [refresh, repos]);
+
+  const reload = () => {
+    setLoading(true);
+    setSlow(false);
+    void refresh();
+  };
+
+  const remove = async (repo: Repo) => {
+    setDeleteError(null);
+    setCollapsedIds((ids) => [...ids, repo.id]);
+    const collapsed = new Promise((resolve) => setTimeout(resolve, COLLAPSE_MS));
+    try {
+      await deleteRepo(repo.id);
+      await collapsed;
+      deletedRef.current.add(repo.id);
+      setRepos((items) => items.filter((item) => item.id !== repo.id));
+    } catch {
+      setDeleteError(`Could not delete ${repo.name}. Please try again.`);
+      setTimeout(() => setDeleteError(null), MESSAGE_MS);
+    } finally {
+      // On failure the card opens again in its old place.
+      setCollapsedIds((ids) => ids.filter((id) => id !== repo.id));
+    }
+  };
+
+  return {
+    repos, loading, loadFailed, slow, collapsedIds, deleteError,
+    reload, add: createRepo, remove, reindex: reindexRepo,
+  };
+}

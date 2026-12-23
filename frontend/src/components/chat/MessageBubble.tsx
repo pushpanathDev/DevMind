@@ -14,7 +14,7 @@ import {
   ChevronRight,
   ChevronDown,
 } from "lucide-react";
-import type { ChatMessage, Citation, ContextChunk } from "@/lib/types";
+import type { ChatMessage, ContextChunk } from "@/lib/types";
 import { CitationBadge } from "../CitationBadge";
 import { renderMarkdown, StreamingAnswerText } from "./Markdown";
 
@@ -93,7 +93,7 @@ export function MessageBubble({
   onInlineCiteClick,
 }: {
   msg: ChatMessage;
-  onRetry: (question: string) => void;
+  onRetry: () => void;
   onCitationClick: (i: number) => void;
   activeCitation: number | null;
   onViewContext: (contexts: ContextChunk[]) => void;
@@ -190,7 +190,7 @@ export function MessageBubble({
               {(msg.interrupted ||
                 (!msg.content && msg.streaming === false)) && (
                 <button
-                  onClick={() => onRetry("")}
+                  onClick={onRetry}
                   className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-dm-border bg-dm-elevated px-2.5 py-1 text-[10px] text-dm-text-3 hover:text-dm-text-1 hover:border-dm-border-hover transition-colors"
                 >
                   <RefreshCw className="h-3 w-3" /> Retry response
@@ -227,7 +227,7 @@ export function MessageBubble({
               )}
               <div className="mt-2 flex items-center justify-end gap-1 border-t border-white/10 pt-2">
                 <button
-                  onClick={() => onRetry(msg.content)}
+                  onClick={onRetry}
                   title="Retry question"
                   aria-label="Retry question"
                   className="rounded-md p-1.5 text-white/60 hover:bg-white/10 hover:text-white transition-colors"
@@ -304,23 +304,15 @@ function RewritesDisclosure({ queries }: { queries: string[] }) {
 }
 
 /* ─── Rate limit countdown bubble ───────────────────────────── */
-export function RateLimitBubble({ retryAfter }: { retryAfter: number }) {
-  const [remaining, setRemaining] = useState(Math.ceil(retryAfter));
-
-  useEffect(() => {
-    if (remaining <= 0) return;
-    const id = setInterval(() => {
-      setRemaining((r) => {
-        if (r <= 1) {
-          clearInterval(id);
-          return 0;
-        }
-        return r - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, []);
-
+export function RateLimitBubble({
+  retryAfter,
+  remaining,
+  onRetry,
+}: {
+  retryAfter: number;
+  remaining: number;
+  onRetry: () => void;
+}) {
   const done = remaining <= 0;
 
   return (
@@ -339,9 +331,12 @@ export function RateLimitBubble({ retryAfter }: { retryAfter: number }) {
           shortly.
         </p>
         {done ? (
-          <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-400">
-            <Check className="h-3 w-3" /> Ready — send your message again
-          </div>
+          <button
+            onClick={onRetry}
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/20 transition-colors"
+          >
+            <RefreshCw className="h-3 w-3" /> Ready — retry now
+          </button>
         ) : (
           <div className="inline-flex items-center gap-2 rounded-md bg-amber-500/10 border border-amber-500/20 px-2.5 py-1.5 text-[11px] font-mono text-amber-300">
             <Clock className="h-3 w-3 animate-pulse" />

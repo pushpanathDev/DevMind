@@ -4,6 +4,7 @@ import "./globals.css";
 import { GlobalShortcuts } from "@/components/GlobalShortcuts";
 import { NavKButton } from "@/components/NavKButton";
 import { AuthGuard, UserProfile } from "@/components/AuthControls";
+import { UserProvider } from "@/hooks/useUser";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="min-h-screen bg-dm-base text-dm-text-1 font-sans antialiased">
+        <UserProvider>
         <AuthGuard>
 
         {/* ── Top nav ────────────────────────────────────────── */}
@@ -71,6 +73,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
         <GlobalShortcuts />
         </AuthGuard>
+        </UserProvider>
       </body>
     </html>
   );

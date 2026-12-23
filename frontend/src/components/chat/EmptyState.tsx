@@ -4,10 +4,10 @@ import { Bot } from "lucide-react";
 
 /* ─── Suggested questions ──────────────────────────────────── */
 const SUGGESTED = [
-  { q: "How does this project work overall?", emoji: "🗺️" },
-  { q: "Where is authentication handled?", emoji: "🔐" },
-  { q: "How is error handling done?", emoji: "🛡️" },
-  { q: "What are the main entry points?", emoji: "🚪" },
+  { q: "What does this project do?", emoji: "🗺️" },
+  { q: "Where is the main entry point?", emoji: "🚪" },
+  { q: "How do the main parts fit together?", emoji: "🧩" },
+  { q: "How is this project tested?", emoji: "🧪" },
 ];
 
 /* ─── Empty state ───────────────────────────────────────────── */
