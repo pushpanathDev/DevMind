@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypedDict
 
@@ -192,8 +193,9 @@ def _planner_text(question: str, found: str, note: str, steps: list[dict]) -> st
     return "\n\n".join(parts)
 
 
-def build_graph(repo_id: str, question: str, initial: list[RetrievedChunk], deadline: float):
-    """No planner call starts after the deadline."""
+def build_graph(repo_id: str, question: str, initial: list[RetrievedChunk], deadline: float,
+                on_step: Callable[[dict], None] | None = None):
+    """No planner call starts after the deadline. on_step gets each finished tool call."""
     found = _listing(find_places(repo_id, initial, []))
 
     def planner(state: State) -> dict:
@@ -226,6 +228,8 @@ def build_graph(repo_id: str, question: str, initial: list[RetrievedChunk], dead
             tool = getattr(code_tools, call["action"])      # one of the names in PLANNER_FORMAT
             result = tool(repo_id, *call["arguments"].values())
         step = dict(call, result=result, seconds=round(time.monotonic() - started, 2))
+        if on_step:
+            on_step(step)
         return {"steps": steps + [step]}
 
     def select(state: State) -> dict:
@@ -407,8 +411,9 @@ def picked_chunks(numbers: list[int], places: list[Place]) -> list[RetrievedChun
 
 # ─── Run ───────────────────────────────────────────────────────────────────────
 
-def run_agent(repo_id: str, question: str, initial: list[RetrievedChunk]) -> AgentResult:
+def run_agent(repo_id: str, question: str, initial: list[RetrievedChunk],
+              on_step: Callable[[dict], None] | None = None) -> AgentResult:
     """Follow the code from the initial chunks; return the picked chunks and the steps."""
-    graph = build_graph(repo_id, question, initial, time.monotonic() + AGENT_TIMEOUT_S)
+    graph = build_graph(repo_id, question, initial, time.monotonic() + AGENT_TIMEOUT_S, on_step)
     state = graph.invoke({"steps": [], "call": {}, "note": "", "stopped": "", "contexts": initial})
     return AgentResult(state["contexts"], state["steps"], state["stopped"])

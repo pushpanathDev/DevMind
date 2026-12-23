@@ -247,7 +247,7 @@ class UsageEvent(Base):
 
     id:         Mapped[str]      = mapped_column(String(32), primary_key=True, default=new_id)
     user_id:    Mapped[str]      = mapped_column(String(32), index=True)
-    kind:       Mapped[str]      = mapped_column(String(16))   # question | index
+    kind:       Mapped[str]      = mapped_column(String(16))   # question | agent | index
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
 
 

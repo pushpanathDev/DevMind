@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -350,6 +351,7 @@ def _chunk_to_dict(c: RetrievedChunk) -> dict:
 
 _RETRIEVAL_TIMEOUT = 120.0
 _KEEPALIVE_INTERVAL = 15.0
+_STEP_TEXT_CHARS = 120      # characters kept of detail and found in an agent_step event
 
 
 def _meta_event(contexts: list[RetrievedChunk], question: str, search_question: str,
@@ -380,6 +382,90 @@ def _meta_event(contexts: list[RetrievedChunk], question: str, search_question: 
     }
 
 
+# Held while an agent question runs: one question can use all Groq keys for a minute.
+_agent_slot = threading.Lock()
+
+
+def _run_agent(repo_id: str, question: str, contexts: list[RetrievedChunk], on_step):
+    """Run the agent, or return None if another agent question is running."""
+    if not _agent_slot.acquire(blocking=False):
+        return None
+    try:
+        # Imported here: it is slow to load, and normal RAG does not need it.
+        from ..agent import graph
+        return graph.run_agent(repo_id, question, contexts, on_step)
+    finally:
+        _agent_slot.release()
+
+
+def _step_event(number: int, step: dict) -> dict:
+    """The event for one finished tool call: what was looked up and one line on what was found."""
+    arguments = step["arguments"]
+    if step["action"] == "read_lines":
+        detail = f"{arguments['path']}:{arguments['line_start']}-{arguments['line_end']}"
+    else:
+        detail = arguments["text"]
+    found = step["result"].split("\n")[0]
+    if found.startswith("EXACT MATCHES: "):
+        count = found.removeprefix("EXACT MATCHES: ")
+        found = f"{count} exact match" if count == "1" else f"{count} exact matches"
+    elif step["action"] in ("find_symbol", "callers_of"):
+        found = found.split("  ")[0]      # the location, without the symbol and the code
+    return {
+        "type": "agent_step", "number": number, "action": step["action"],
+        "detail": detail[:_STEP_TEXT_CHARS], "found": found[:_STEP_TEXT_CHARS], "seconds": step["seconds"],
+    }
+
+
+async def _agent_events(repo_id: str, question: str, contexts: list[RetrievedChunk]):
+    """Run the agent in a thread and yield its events. Puts the chunks it picked into contexts."""
+    loop = asyncio.get_running_loop()
+    finished_steps = asyncio.Queue()
+    closed = threading.Event()
+
+    def on_step(step: dict) -> None:      # called in the agent's thread
+        if closed.is_set():
+            raise RuntimeError("The client left")
+        loop.call_soon_threadsafe(finished_steps.put_nowait, step)
+
+    started = time.perf_counter()
+    steps = 0
+    task = asyncio.create_task(asyncio.to_thread(_run_agent, repo_id, question, contexts, on_step))
+    task.add_done_callback(lambda _: finished_steps.put_nowait(None))      # None: no more steps
+    try:
+        while True:
+            try:
+                step = await asyncio.wait_for(finished_steps.get(), _KEEPALIVE_INTERVAL)
+            except asyncio.TimeoutError:
+                yield {"type": "status", "content": "Following the code…"}
+                continue
+            if step is None:
+                break
+            steps += 1
+            yield _step_event(steps, step)
+    finally:
+        # If the client left, the agent stops at its next step and frees the slot.
+        closed.set()
+        task.cancel()
+
+    fallback = True
+    if task.exception():
+        logger.error("Agent failed | repo=%s | %s", repo_id, type(task.exception()).__name__)
+        stopped = "model_error"
+    elif task.result() is None:
+        stopped = "busy"
+    else:
+        stopped = task.result().stopped
+        for chunk in task.result().contexts:
+            if chunk not in contexts:
+                fallback = False
+        contexts[:] = task.result().contexts
+    seconds = round(time.perf_counter() - started, 1)
+    logger.info("Agent done | repo=%s | stopped=%s | steps=%d | seconds=%.1f | fallback=%s",
+                repo_id, stopped, steps, seconds, fallback)
+    yield {"type": "agent_done", "stopped": stopped, "steps": steps, "seconds": seconds, "fallback": fallback}
+
+
 def _final_events(answer_text: str, sent_text: str, contexts: list[RetrievedChunk],
                   repo_id: str, confidence: float | None) -> list[dict]:
     """Return the replace and meta_update events the finished answer needs."""
@@ -403,7 +489,7 @@ def _final_events(answer_text: str, sent_text: str, contexts: list[RetrievedChun
 def _log_timings(timings: dict[str, float], started: float) -> None:
     """Log the total time and the seconds spent in each stage."""
     stages = ["standalone", "decompose", "embed", "dense", "bm25", "rerank", "expand",
-              "llm_first_token", "llm_total"]
+              "agent", "llm_first_token", "llm_total"]
     parts = []
     for stage in stages:
         parts.append(f"{stage}={timings.get(stage, 0.0):.1f}")
@@ -416,8 +502,9 @@ def _error_events(text: str) -> list[dict]:
 
 
 async def astream_answer_question(repo_id: str, question: str, final_k: int | None = None,
-                                  conversation_history: list[dict] | None = None):
-    """Yield status, error, rate_limit, meta, token, replace, meta_update and done events."""
+                                  conversation_history: list[dict] | None = None, mode: str = "rag"):
+    """Yield status, agent_step, agent_done, error, rate_limit, meta, token, replace, meta_update
+    and done events. In mode "agent" the agent looks for more code after the normal retrieval."""
     search_question = question
     t_start = time.perf_counter()
     timings: dict[str, float] = {}   # stage -> seconds, logged at the end
@@ -466,14 +553,24 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
             yield event
         return
 
-    # Step 3: send the sources first, so the UI can show them while the answer is written.
+    # Step 3: the agent follows the code from these chunks. Overviews are answered from docs.
     is_overview = is_overview_question(question, _ensure_ready(repo_id))
+    is_deep = is_deep_question(question)
+    if mode == "agent" and not is_overview:
+        t = time.perf_counter()
+        retrieved = list(contexts)
+        async for event in _agent_events(repo_id, search_question, contexts):
+            yield event
+        if contexts != retrieved:
+            is_deep = True
+        timings["agent"] = time.perf_counter() - t
+
+    # Step 4: send the sources first, so the UI can show them while the answer is written.
     meta = _meta_event(contexts, question, search_question, is_overview)
     confidence = meta["confidence"]
     yield meta
 
-    # Step 4: stream the answer from the LLM.
-    is_deep = is_deep_question(question)
+    # Step 5: stream the answer from the LLM.
     repo_map = _get_repo_map(repo_id)
     logger.info("LLM stream start | repo=%s | synthesis=%s | deep=%s | contexts=%d | repo_map=%s",
                 repo_id, is_overview, is_deep, len(contexts), "yes" if repo_map else "no")
@@ -518,7 +615,7 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
     logger.info("LLM stream done | repo=%s | tokens_streamed=%d", repo_id, len(sent))
     _log_timings(timings, t_start)
 
-    # Step 5: corrections that need the full answer text, then done.
+    # Step 6: corrections that need the full answer text, then done.
     for event in _final_events("".join(answer), "".join(sent), contexts, repo_id, confidence):
         yield event
     yield {"type": "done"}

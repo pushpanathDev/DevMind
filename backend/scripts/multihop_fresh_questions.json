@@ -1,0 +1,154 @@
+{
+  "commits": {
+    "flask": "49943b5",
+    "langgraph": "ffc3336"
+  },
+  "questions": [
+    {
+      "id": "n01",
+      "repo": "flask",
+      "question": "My app never sets a secret key. Reading the session works, but putting a value in it raises an error. How does Flask end up with a session like that, and does it still try to save it at the end of the request?",
+      "expected_files": ["src/flask/sessions.py", "src/flask/ctx.py", "src/flask/app.py"],
+      "must_terms": ["NullSession", "make_null_session", "is_null_session"],
+      "type": "e",
+      "hops": "sessions.py: without a secret key get_signing_serializer returns None, so open_session returns None. ctx.py: _get_session sees None and calls make_null_session, which gives a NullSession; it is an empty session whose reads work and whose write methods all raise RuntimeError saying no secret key was set. app.py: process_response checks is_null_session and skips save_session, so nothing is saved."
+    },
+    {
+      "id": "n02",
+      "repo": "flask",
+      "question": "I left app.run() at the bottom of my module without a main guard. When I start the app with the flask command, it prints that the call was ignored. How does Flask know, and why does the message not come back every time the code reloads?",
+      "expected_files": ["src/flask/cli.py", "src/flask/app.py"],
+      "must_terms": ["FLASK_RUN_FROM_CLI", "make_context", "is_running_from_reloader"],
+      "type": "a",
+      "hops": "cli.py: FlaskGroup.make_context sets the environment variable FLASK_RUN_FROM_CLI to true before any command runs, because an unguarded app.run would start a server on import and block the command. app.py: run checks that variable first and returns without starting a server; it prints the message only when is_running_from_reloader is false, so the reloaded child process stays silent."
+    },
+    {
+      "id": "n03",
+      "repo": "flask",
+      "question": "My view returns a generator that reads the query string while it streams, and it crashes because there is no active request any more. When did the request go away, and what does Flask's streaming wrapper do to keep it alive until the generator is done?",
+      "expected_files": ["src/flask/app.py", "src/flask/helpers.py", "src/flask/ctx.py"],
+      "must_terms": ["stream_with_context", "wsgi_app", "_push_count"],
+      "type": "e",
+      "hops": "app.py: wsgi_app pops the context in its finally block as soon as it has returned the response, before the server iterates the body. helpers.py: stream_with_context wraps the generator, enters the current context again with 'with ctx' and is advanced once to a first dummy value, so this happens while the request is still active. ctx.py: push only raises _push_count when the context is already active and pop only cleans up when the count is back to 0, so the pop in wsgi_app leaves the context active and teardown runs when the generator finishes or is closed."
+    },
+    {
+      "id": "n04",
+      "repo": "flask",
+      "question": "If my app and one of its blueprints both have a template with the same name, which one is used? And if both register a handler for the same error, does the same side win?",
+      "expected_files": ["src/flask/templating.py", "src/flask/sansio/app.py"],
+      "must_terms": ["_iter_loaders", "_find_error_handler", "blueprint"],
+      "type": "d",
+      "hops": "Opposite sides win. templating.py: _iter_loaders yields the app's loader first and then the blueprints in registration order, and the first match is returned, so the app's template wins. sansio/app.py: _find_error_handler goes through the current request's blueprints first and the app last, so the blueprint's handler wins for requests in that blueprint; handlers for a specific status code are tried before handlers for an exception class, so an app handler for the code still beats a blueprint handler for only the class."
+    },
+    {
+      "id": "n05",
+      "repo": "flask",
+      "question": "With one blueprint nested inside another, in what order do the before-request and after-request functions of the app, the parent and the child run, and how does Flask work out which parents a request belongs to?",
+      "expected_files": ["src/flask/app.py", "src/flask/wrappers.py", "src/flask/helpers.py"],
+      "must_terms": ["preprocess_request", "process_response", "_split_blueprint_path"],
+      "type": "a",
+      "hops": "app.py: preprocess_request goes app, parent, child, in registration order inside each; process_response goes child, parent, app, in reverse registration order inside each. wrappers.py: request.blueprint is the endpoint without its last dotted part, and request.blueprints passes that name on. helpers.py: _split_blueprint_path cuts the dotted name again and again and returns the list from child to outermost parent."
+    },
+    {
+      "id": "n06",
+      "repo": "flask",
+      "question": "What calls get_debug_flag, and what does each caller use the result for?",
+      "expected_files": ["src/flask/app.py", "src/flask/cli.py", "src/flask/sansio/app.py"],
+      "must_terms": ["make_config", "load_app", "run_command"],
+      "type": "b",
+      "hops": "Four callers. sansio/app.py: make_config uses it as the default of the DEBUG setting. app.py: run sets app.debug from it after loading dotenv files, if FLASK_DEBUG is set (an explicit debug argument wins later). cli.py: ScriptInfo.load_app sets app.debug from it when set_debug_flag is on; run_command uses it as the default for the reloader and the debugger and shows it in the server banner."
+    },
+    {
+      "id": "n07",
+      "repo": "langgraph",
+      "question": "I put a time limit on a regular, non-async node and compiling the graph fails. Where is that rejected and why, and what happens when an async node does run past its limit?",
+      "expected_files": [
+        "libs/langgraph/langgraph/_internal/_timeout.py",
+        "libs/langgraph/langgraph/pregel/_utils.py",
+        "libs/langgraph/langgraph/pregel/_retry.py"
+      ],
+      "must_terms": ["validate_timeout_supported", "sync_timeout_unsupported", "NodeTimeoutError"],
+      "type": "e",
+      "hops": "pregel/_utils.py: on compile, validate calls validate_timeout_supported for every node with a timeout, which raises if the node has no native async version. _internal/_timeout.py: sync_timeout_unsupported builds the ValueError; the reason is that sync Python code cannot be safely cancelled in-process. pregel/_retry.py: for an async node _arun_with_timeout runs the node next to watchdogs for the run and idle limits; when one fires, the node's writes are cleared, the task is cancelled and NodeTimeoutError is raised, which the retry policy may retry."
+    },
+    {
+      "id": "n08",
+      "repo": "langgraph",
+      "question": "I called a function decorated as a task straight from a script and got an error about being outside a runnable context. Why does that only work inside a workflow, and what does the call do when it is inside one?",
+      "expected_files": [
+        "libs/langgraph/langgraph/pregel/_call.py",
+        "libs/langgraph/langgraph/config.py",
+        "libs/langgraph/langgraph/pregel/_runner.py"
+      ],
+      "must_terms": ["get_config", "CONFIG_KEY_CALL", "_call_with_options"],
+      "type": "e",
+      "hops": "pregel/_call.py: calling a task does not run the function; _call_with_options first reads the current config and takes the call implementation from it (CONFIG_KEY_CALL). config.py: get_config reads a context variable and raises RuntimeError 'Called get_config outside of a runnable context' when no run has set it. pregel/_runner.py: during a run the runner puts its _call or _acall into each task's config, which schedules the function as a new task of the run and returns a future for the result."
+    },
+    {
+      "id": "n09",
+      "repo": "langgraph",
+      "question": "Do the SQLite store and the Postgres store still return an item after its time to live has passed, and does reading an item extend its life in both?",
+      "expected_files": [
+        "libs/checkpoint-sqlite/langgraph/store/sqlite/base.py",
+        "libs/checkpoint-postgres/langgraph/store/postgres/base.py"
+      ],
+      "must_terms": ["omit_expired", "refresh_on_read", "sweep_ttl"],
+      "type": "d",
+      "hops": "Both return expired items until sweep_ttl deletes them (by hand or by the sweeper thread, which must be started). Only store/postgres/base.py can hide them earlier, with omit_expired in the TTL config; store/sqlite/base.py has no such filter. Reading extends expires_at by ttl_minutes in both, but Postgres does it whenever the operation asks for a refresh, which is the default, while SQLite also needs a TTL config with refresh_on_read set to true. Items without a TTL are not touched."
+    },
+    {
+      "id": "n10",
+      "repo": "langgraph",
+      "question": "With the async Python SDK client, what happens if the connection drops in the middle of streaming a run? How does it continue where it left off, and when does it give up?",
+      "expected_files": [
+        "libs/sdk-py/langgraph_sdk/_async/http.py",
+        "libs/sdk-py/langgraph_sdk/sse.py",
+        "libs/sdk-py/langgraph_sdk/_shared/utilities.py"
+      ],
+      "must_terms": ["Last-Event-ID", "last_event_id", "Location"],
+      "type": "a",
+      "hops": "_async/http.py: if the server sent a Location header, stream reconnects to it with GET and a Last-Event-ID header; without a Location the error is raised at once. sse.py: SSEDecoder remembers the last event id it has read, which is the resume point; without an id a warning says missed events are not replayed. _shared/utilities.py: the Location must have the same origin as the base URL or a ValueError is raised, and _reconnect_delay waits with exponential backoff from 1 s up to 5 s plus jitter. It gives up with a TransportError after 5 failed attempts in a row; every received event resets the count."
+    },
+    {
+      "id": "n11",
+      "repo": "langgraph",
+      "question": "How do I get the state that the SQLite checkpointer saves encrypted? Does anything still end up in the database in plain text, and can it still read checkpoints from before I turned encryption on?",
+      "expected_files": [
+        "libs/checkpoint/langgraph/checkpoint/serde/encrypted.py",
+        "libs/checkpoint-sqlite/langgraph/checkpoint/sqlite/__init__.py"
+      ],
+      "must_terms": ["EncryptedSerializer", "from_pycryptodome_aes", "metadata"],
+      "type": "a",
+      "hops": "serde/encrypted.py: pass an EncryptedSerializer as serde, for example from_pycryptodome_aes with a key argument or LANGGRAPH_AES_KEY; it encrypts the serialized bytes and adds the cipher name to the type. Old checkpoints stay readable: a type without '+' is loaded without decryption. checkpoint/sqlite/__init__.py: put and put_writes send the checkpoint and the write values through the serializer, but the metadata is saved as plain JSON, and thread ids, checkpoint ids and channel names are plain too."
+    },
+    {
+      "id": "n12",
+      "repo": "langgraph",
+      "question": "What calls ensure_message_ids, and what goes wrong at each of those points without it?",
+      "expected_files": [
+        "libs/langgraph/langgraph/pregel/_messages.py",
+        "libs/langgraph/langgraph/pregel/_loop.py",
+        "libs/langgraph/langgraph/pregel/main.py"
+      ],
+      "must_terms": ["put_writes", "DeltaChannel", "_store_or_fork_delta_writes"],
+      "type": "b",
+      "hops": "pregel/_messages.py: it gives messages written to DeltaChannels stable ids; these channels replay their saved writes on every read, so a message without an id would come back without one or with a new one each time and could not be targeted by id. pregel/_loop.py calls it in three places: put_writes, before task writes are saved or applied; for the writes of a Command on a fork, which skip put_writes; and for the run's input, so the run reads the same ids that are saved. pregel/main.py calls it in _store_or_fork_delta_writes and its async version, for state updates made from outside a run."
+    },
+    {
+      "id": "n13",
+      "repo": "flask",
+      "question": "How does Flask decide which responses to compress with gzip or Brotli before sending them?",
+      "negative": true,
+      "expected_files": [],
+      "must_terms": []
+    },
+    {
+      "id": "n14",
+      "repo": "langgraph",
+      "question": "How does LangGraph add up the price of the model calls in a run and stop the run when it goes over a spending limit?",
+      "negative": true,
+      "expected_files": [],
+      "must_terms": []
+    }
+  ]
+}

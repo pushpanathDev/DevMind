@@ -7,6 +7,7 @@ Responsibilities
   get()            Fetch one conversation with its full message list.
   delete()         Hard-delete a conversation and all its messages.
   add_message()    Append one turn (user | assistant) and bump metadata.
+  prepare_retry()  Remove the old answer of a question that is asked again.
   get_history()    Return the last N messages as plain dicts for LLM injection.
 """
 
@@ -118,6 +119,25 @@ def add_message(
 
         session.commit()
         return msg
+
+
+def prepare_retry(conv_id: str, question: str) -> bool:
+    """Delete the answer saved after the last user message, if that message is this question."""
+    with SessionLocal() as session:
+        messages = session.query(ConversationMessage).filter_by(conversation_id=conv_id)
+        last = messages.filter_by(role="user").order_by(ConversationMessage.created_at.desc()).first()
+        if last is None or last.content != question:
+            return False
+        answers = messages.filter(
+            ConversationMessage.role == "assistant",
+            ConversationMessage.created_at > last.created_at,
+        ).all()
+        for answer in answers:
+            session.delete(answer)
+        conv = session.get(Conversation, conv_id)
+        conv.message_count -= len(answers)
+        session.commit()
+        return True
 
 
 def update_title(conv_id: str, title: str) -> None:

@@ -44,6 +44,14 @@ class QueryRequest(BaseModel):
         default=None, ge=1, le=20,
         description="Override context count (1-20). Leave null for default.",
     )
+    mode:       str | None = Field(
+        default=None, pattern="^(rag|agent)$",
+        description="Leave null to use the mode of the conversation.",
+    )
+    retry:      bool     = Field(
+        default=False,
+        description="Ask the last question of the conversation again and replace its answer.",
+    )
 
 
 # ─── Conversations ───────────────────────────────────────────────────────────

@@ -5,9 +5,10 @@ chunks; the agent starts from them, follows the code, and answers from what it
 returns. Both answers use the same model and prompt; the agent's answer always gets
 the longer output limit (deep_mode). Results are saved after every question and
 saved ids are skipped, so the run can be split in batches.
+An agent run that ends in rate_limited is saved too, with the chunks it returned.
 
 Usage (from backend/):
-    .venv/Scripts/python.exe scripts/eval_agent.py <user_id> <ids comma-separated> <out.json>
+    .venv/Scripts/python.exe scripts/eval_agent.py <questions.json> <user_id> <ids comma-separated> <out.json>
 """
 
 from __future__ import annotations
@@ -23,9 +24,8 @@ import groq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-QUESTIONS = Path(__file__).with_name("multihop_questions.json")
 PAUSE_S = 20             # before every answer call: Groq per-minute limit
-JINA_LIMIT = 600_000     # tokens, over all batches
+JINA_LIMIT = 250_000     # tokens, over all batches
 
 
 def count_jina_tokens() -> tuple[list[int], list[int]]:
@@ -122,7 +122,8 @@ def side_record(item: dict, shown: list, answer: str, seconds: float) -> dict:
 
 
 async def main() -> None:
-    user_id, ids, out = sys.argv[1], sys.argv[2].split(","), Path(sys.argv[3])
+    questions, user_id = Path(sys.argv[1]), sys.argv[2]
+    ids, out = sys.argv[3].split(","), Path(sys.argv[4])
 
     from app.agent import graph
     from app.db import Repo, SessionLocal
@@ -151,7 +152,7 @@ async def main() -> None:
         data["jina_tokens"] = earlier_tokens + sum(tokens)
         out.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-    for item in json.loads(QUESTIONS.read_text(encoding="utf-8"))["questions"]:
+    for item in json.loads(questions.read_text(encoding="utf-8"))["questions"]:
         if item["id"] not in ids or item["id"] in saved_ids:
             continue
         if earlier_tokens + sum(tokens) >= JINA_LIMIT:
@@ -170,9 +171,6 @@ async def main() -> None:
         started = time.monotonic()
         result = graph.run_agent(repo_id, question, initial)
         agent_s = time.monotonic() - started
-        if result.stopped == "rate_limited":
-            print(f"STOPPED at {item['id']}: the agent ran out of Groq keys, not saved")
-            break
 
         try:
             rag_answer, rag_answer_s = await write_answer(question, initial, deep)

@@ -95,12 +95,14 @@ class GroqKeyPool:
             return min(self._keys, key=lambda k: k.wait(model))
 
     def mark_limited(self, model: str, api_key: str, seconds: float) -> None:
+        position = 0
         with self._lock:
-            for k in self._keys:
+            for i, k in enumerate(self._keys, start=1):
                 if k.api_key == api_key:
                     k.ready_at[model] = time.monotonic() + seconds
-        logger.warning("Key ...%s limited for %.0fs on %s | ready %d/%d",
-                       api_key[-6:], seconds, model, self.available_count(model), len(self._keys))
+                    position = i
+        logger.warning("Key %d limited for %.0fs on %s | ready %d/%d",
+                       position, seconds, model, self.available_count(model), len(self._keys))
 
     def soonest_wait(self, model: str) -> float:
         """Seconds until a key is ready; 0 if one is ready now."""

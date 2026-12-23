@@ -71,11 +71,14 @@ def _clean_question(payload: QueryRequest) -> str:
     return question
 
 
-def _question_limit_error(user_id: str) -> str | None:
+def _question_limit_error(user_id: str, mode: str) -> str | None:
     """Count the question against the limits; return the limit message if one is reached."""
     with SessionLocal() as session:
         try:
             limits.check_question_limits(session, user_id)
+            if mode == "agent":
+                limits.check_agent_limits(session, user_id)
+                limits.record_usage(session, user_id, "agent")
             limits.record_usage(session, user_id, "question")
         except HTTPException as exc:
             # Returned, not raised: the chat shows it as a stream error event.
@@ -212,7 +215,8 @@ async def stream_query(repo_id: str, payload: QueryRequest, current_user: User =
     """Stateless answer stream (SSE); the chat falls back to it when no conversation exists."""
     _get_repo_or_404(repo_id, current_user.id)
     question = _clean_question(payload)
-    limit_error = _question_limit_error(current_user.id)
+    mode = payload.mode or "rag"
+    limit_error = _question_limit_error(current_user.id, mode)
 
     async def generate():
         if limit_error:
@@ -221,7 +225,7 @@ async def stream_query(repo_id: str, payload: QueryRequest, current_user: User =
             return
         try:
             async for evt in query_service.astream_answer_question(
-                repo_id, question, final_k=payload.final_k
+                repo_id, question, final_k=payload.final_k, mode=mode
             ):
                 yield _sse(evt)
         except query_service.RepoNotReadyError as exc:
@@ -309,17 +313,22 @@ async def stream_conversation_query(
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     """Stream an answer inside a conversation; both turns are saved."""
-    _get_conv_or_404(conv_id, repo_id, current_user)
+    conv = _get_conv_or_404(conv_id, repo_id, current_user)
     question = _clean_question(payload)
-    limit_error = _question_limit_error(current_user.id)
+    mode = payload.mode or conv.mode
+    limit_error = _question_limit_error(current_user.id, mode)
 
     history = None
     if not limit_error:
-        # Saved first, so the question shows in the sidebar even if the LLM fails.
-        await asyncio.to_thread(conversation_service.add_message, conv_id, "user", question)
+        saved = False
+        if payload.retry:
+            saved = await asyncio.to_thread(conversation_service.prepare_retry, conv_id, question)
+        if not saved:
+            # Saved first, so the question shows in the sidebar even if the LLM fails.
+            await asyncio.to_thread(conversation_service.add_message, conv_id, "user", question)
 
         history = await asyncio.to_thread(conversation_service.get_history, conv_id, 3)
-        # Drop the question just saved: it is the prompt, not history.
+        # Drop the question itself: it is the prompt, not history.
         if history and history[-1]["role"] == "user":
             history = history[:-1]
 
@@ -332,6 +341,7 @@ async def stream_conversation_query(
         citations: list[dict]  = []
         contexts: list[dict] = []
         confidence: float | None = None
+        step_count = 0
         assistant_saved = False
 
         async def save_assistant() -> None:
@@ -346,6 +356,7 @@ async def stream_conversation_query(
                     "assistant",
                     answer_text,
                     citations,
+                    step_count=step_count,
                     contexts=contexts,
                     confidence=confidence,
                 )
@@ -356,11 +367,14 @@ async def stream_conversation_query(
                 repo_id, question,
                 final_k=payload.final_k,
                 conversation_history=history or None,
+                mode=mode,
             ):
                 if evt["type"] == "meta":
                     citations = evt.get("citations", [])
                     contexts = evt.get("contexts", [])
                     confidence = evt.get("confidence")
+                elif evt["type"] == "agent_step":
+                    step_count = evt["number"]
                 elif evt["type"] == "meta_update":
                     confidence = evt.get("confidence")
                 elif evt["type"] == "token":
