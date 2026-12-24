@@ -60,7 +60,7 @@ export interface Scene {
 export const UNITS = [
   "files copied from GitHub",
   "lines of code read",
-  "pieces, one for each function or class",
+  "pieces, functions and small classes",
   "pieces placed next to similar code",
   "calls between functions",
 ];

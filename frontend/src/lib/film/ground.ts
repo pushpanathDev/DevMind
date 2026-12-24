@@ -65,6 +65,18 @@ export function drawGround(film: Film, repo: FilmRepo | null, alpha: number, dra
   g.globalAlpha = 1;
 }
 
+/** A soft light that passes over the grid once every 3 seconds. */
+export function drawLight(film: Film) {
+  const { g, camera } = film;
+  camera.project(mix(-2.3, 2.3, (film.clock % 3) / 3), 0, 0);
+  const radius = camera.scale * 0.7;
+  const glow = g.createRadialGradient(camera.x, camera.y, 0, camera.x, camera.y, radius);
+  glow.addColorStop(0, "rgba(140,200,255,.22)");
+  glow.addColorStop(1, "rgba(140,200,255,0)");
+  g.fillStyle = glow;
+  g.fillRect(camera.x - radius, camera.y - radius, radius * 2, radius * 2);
+}
+
 /** Both ends of a line of code in space: x, y, z and x, y, z. Set by brick(). */
 export const ends = new Float32Array(6);
 

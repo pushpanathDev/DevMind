@@ -29,7 +29,7 @@ export function StarterQuestions({ tabs, tab, onTabChange, onAsk }: Props) {
 
   return (
     <div className="mt-5 overflow-hidden rounded-xl border border-dm-border-strong">
-      <div role="tablist" aria-label="Kinds of questions" onKeyDown={handleKeyDown} className="flex gap-1 overflow-x-auto border-b border-dm-border p-1.5">
+      <div role="tablist" aria-label="Kinds of questions" onKeyDown={handleKeyDown} className="grid grid-cols-2 gap-1 overflow-x-auto border-b border-dm-border p-1.5 min-[480px]:flex">
         {tabs.map((item, index) => (
           <button
             key={item.label}
@@ -41,7 +41,7 @@ export function StarterQuestions({ tabs, tab, onTabChange, onAsk }: Props) {
             aria-controls="starter-panel"
             tabIndex={index === tab ? 0 : -1}
             onClick={() => onTabChange(index)}
-            className={`min-h-11 flex-shrink-0 whitespace-nowrap rounded-lg px-3 text-[15px] font-semibold transition-colors lg:min-h-9 ${
+            className={`min-h-11 flex-shrink-0 rounded-lg px-2 text-[15px] font-semibold transition-colors min-[480px]:whitespace-nowrap min-[480px]:px-3 lg:min-h-9 ${
               index === tab ? "bg-dm-elevated" : "font-normal text-dm-text-2 hover:text-dm-text-1"
             }`}
           >

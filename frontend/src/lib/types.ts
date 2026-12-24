@@ -40,6 +40,12 @@ export interface FilmPieceData {
   g?: number;
 }
 
+/** A function that holds the repo together. The symbol can be "Class.method". */
+export interface MainPart {
+  file: string;
+  symbol: string;
+}
+
 /** What the backend knows so far for the film of a repo. Any part can be missing. */
 export interface FilmData {
   /** Path, number of lines, and [indent, length] of every line. */

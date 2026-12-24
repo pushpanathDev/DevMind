@@ -1,4 +1,4 @@
-import type { RepoFile } from "./types";
+import type { MainPart, RepoFile } from "./types";
 
 /** Real names from the repo, put into the starter questions. */
 export interface StarterNames {
@@ -66,11 +66,18 @@ function firstName(file: RepoFile): string | null {
 }
 
 /**
- * Names for the questions, from the files of the folder that is open at first (main).
+ * Names for the questions. From the main parts: {name} is the first, {other} the first from another file and
+ * {file} the file of {name}. Without two such files they come from the folder that is open at first (main):
  * {file} has the most definitions, a file with a class first. {name} and {other} come from two files.
  * Null when there are no fitting names.
  */
-export function chooseNames(files: RepoFile[], main: string | null): StarterNames | null {
+export function chooseNames(files: RepoFile[], main: string | null, parts: MainPart[] = []): StarterNames | null {
+  for (const part of parts) {
+    const first = parts[0];
+    if (part.file === first.file) continue;
+    const base = first.file.slice(first.file.lastIndexOf("/") + 1);
+    return { file: base, name: first.symbol, other: part.symbol };
+  }
   if (main === null) return null;
   const inMain: RepoFile[] = [];
   for (const file of files) {

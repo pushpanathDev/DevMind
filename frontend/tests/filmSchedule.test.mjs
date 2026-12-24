@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  CONNECT, COPY, GROUND, LEARN, READ, SCENE_SECONDS, SPLIT, canPlay, filmParts, latestScene, nextScene,
+  CONNECT, COPY, GROUND, LEARN, READ, SCENE_SECONDS, SPLIT, canPlay, filmParts, latestScene, nextScene, stepState,
 } from "../src/lib/film/schedule.ts";
 
 const files = [{ p: "a.py", n: 2, L: [[0, 5], [4, 9]] }];
@@ -74,4 +74,53 @@ test("a repo without functions stays at the plan, one with very few at the ball"
   const veryFew = filmParts({ files, pieces: [piece], edges: [] });
   assert.equal(next(LEARN, 60, veryFew, "ready"), LEARN);
   assert.equal(canPlay(CONNECT, veryFew), false);
+});
+
+/** The states of the five steps, one letter each: waiting, current or done. */
+function steps({ scene = GROUND, over = false, last = false, replay = false, ...rest } = {}) {
+  const view = { scene, over, last, replay };
+  const moment = { view, ready: false, pending: false, activeStep: null, noFilm: false, ...rest };
+  let letters = "";
+  for (let index = 0; index < 5; index++) letters += stepState(index, moment)[0];
+  return letters;
+}
+
+test("steps: all waiting while queued or before the first event", () => {
+  assert.equal(steps({ pending: true, activeStep: 0 }), "wwwww");
+  assert.equal(steps(), "wwwww");
+});
+
+test("steps: the one of the scene is current until the scene has had its time", () => {
+  assert.equal(steps({ activeStep: 0 }), "cwwww");
+  assert.equal(steps({ scene: COPY }), "cwwww");
+  assert.equal(steps({ scene: SPLIT }), "ddcww");
+});
+
+test("steps: after its time the next one is current, with or without its data", () => {
+  assert.equal(steps({ scene: COPY, over: true, last: true }), "dcwww");
+  assert.equal(steps({ scene: COPY, over: true }), "dcwww");
+});
+
+test("steps: all done once the film has reached its end", () => {
+  assert.equal(steps({ scene: CONNECT, last: true, ready: true }), "ddddc");
+  assert.equal(steps({ scene: CONNECT, over: true, last: true, ready: true }), "ddddd");
+  assert.equal(steps({ scene: CONNECT, over: true, last: true }), "ddddd");
+  assert.equal(steps({ scene: COPY, over: true, last: true, ready: true }), "ddddd");
+});
+
+test("steps: a repo that is ready early follows the film", () => {
+  assert.equal(steps({ scene: READ, ready: true }), "dcwww");
+  assert.equal(steps({ scene: READ, over: true, ready: true }), "ddcww");
+  assert.equal(steps({ ready: true }), "ddddd");
+});
+
+test("steps: a replayed scene is the current step", () => {
+  assert.equal(steps({ scene: READ, replay: true, ready: true }), "dcddd");
+  assert.equal(steps({ scene: CONNECT, over: true, last: true, replay: true, ready: true }), "ddddc");
+});
+
+test("steps: without film data they follow the backend", () => {
+  assert.equal(steps({ activeStep: 2, noFilm: true }), "ddcww");
+  assert.equal(steps({ activeStep: 5, noFilm: true }), "ddddd");
+  assert.equal(steps({ ready: true, noFilm: true }), "ddddd");
 });

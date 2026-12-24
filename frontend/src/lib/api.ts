@@ -13,6 +13,7 @@ import type {
   ConversationOut,
   ConversationWithMessages,
   FilmData,
+  MainPart,
   QueryStreamEvent,
   Repo,
   RepoFile,
@@ -125,6 +126,9 @@ export const listRepos = () => request<Repo[]>("/repos");
 export const getRepo = (id: string) => request<Repo>(`/repos/${id}`);
 
 export const listFiles = (id: string) => request<RepoFile[]>(`/repos/${id}/files`);
+
+/** The functions that hold the repo together, best first. Empty without calls between files. */
+export const listMainParts = (id: string) => request<MainPart[]>(`/repos/${id}/main-parts`);
 
 /** The data for the film of a repo being added, as far as it is known. */
 export const getRepoFilm = (id: string, signal: AbortSignal) =>

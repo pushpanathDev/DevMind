@@ -1,4 +1,5 @@
 import type { FilmData, RepoStatus } from "../types";
+import type { FilmView } from "./player";
 
 /** The scenes in their order. GROUND is the empty grid before the first one. */
 export const GROUND = -1;
@@ -65,4 +66,35 @@ export function nextScene({ scene, seconds, parts, status, openedLate }: Moment)
   }
   if (scene === CONNECT || seconds < SCENE_SECONDS[scene]) return scene;
   return canPlay(scene + 1, parts) ? scene + 1 : scene;
+}
+
+export type StepState = "waiting" | "current" | "done";
+
+/** What decides the state of the five steps beside the film. */
+export interface StepsMoment {
+  view: FilmView;
+  ready: boolean;
+  pending: boolean;
+  /** The step the backend is at. Null while it is not known. */
+  activeStep: number | null;
+  /** There is no film: the repo has no data for it, or its code could not be loaded. */
+  noFilm: boolean;
+}
+
+/** A step for each scene. It follows the film, and without a film the backend. */
+export function stepState(index: number, { view, ready, pending, activeStep, noFilm }: StepsMoment): StepState {
+  let current: number;
+  if (view.scene !== GROUND) {
+    if (view.replay) return index === view.scene ? "current" : "done";
+    // The film has reached its end.
+    if (view.over && view.last && (ready || view.scene === CONNECT)) return "done";
+    current = view.over ? view.scene + 1 : view.scene;
+  } else {
+    if (ready) return "done";
+    if (pending || activeStep === null) return "waiting";
+    // The film is still to come: it starts with the first step.
+    current = noFilm ? activeStep : COPY;
+  }
+  if (index === current) return "current";
+  return index < current ? "done" : "waiting";
 }

@@ -5,7 +5,7 @@ import { copyScene } from "./copyScene";
 import { readFilmData, type FilmRepo } from "./data";
 import { COLORS, FAINT, GREY, blankMarks, clamp, copyMarks, ease, mix } from "./draw";
 import type { Globe } from "./globe";
-import { drawGround, pose } from "./ground";
+import { drawGround, drawLight, pose } from "./ground";
 import { SWING_START, learnScene } from "./learnScene";
 import { readScene } from "./readScene";
 import { UNITS, type Film, type Learned, type Scene } from "./scene";
@@ -23,15 +23,19 @@ export interface FilmInput {
   status: RepoStatus;
   openedLate: boolean;
   learned: Learned | null;
+  /** The backend is copying the repo, and there is no data for the film yet. */
+  copying: boolean;
 }
 
 /** What the page has to know about the film. */
 export interface FilmView {
   scene: number;
-  /** The counter of the scene has reached its end. */
-  done: boolean;
-  /** The scene is done, but the data of the next one is not there yet. */
-  waiting: boolean;
+  /** The scene has had its time: the film goes on as soon as the next one has its data. */
+  over: boolean;
+  /** The next scene has no data, or there is none. */
+  last: boolean;
+  /** The reader chose the scene. */
+  replay: boolean;
 }
 
 /** Plays the film of a repo on a canvas. It draws only while the tab is visible. */
@@ -46,7 +50,7 @@ export class FilmPlayer implements Film {
   lit = 0;
   waited = false;
 
-  private input: FilmInput = { data: null, status: "pending", openedLate: false, learned: null };
+  private input: FilmInput = { data: null, status: "pending", openedLate: false, learned: null, copying: false };
   /** The data of the repo that is on the screen. */
   private data: FilmData | null = null;
   private parts = filmParts(null);
@@ -69,12 +73,14 @@ export class FilmPlayer implements Film {
   private frameId = 0;
   private lastFrame = 0;
   private caption = "";
-  private view: FilmView = { scene: GROUND, done: false, waiting: false };
+  private view: FilmView = { scene: GROUND, over: false, last: false, replay: false };
   private readonly sizeWatch = new ResizeObserver(() => this.resize());
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly counter: HTMLElement,
+    /** Takes the number of a scene and how far it is, 0 to 1, with every picture. */
+    private readonly onStep: (scene: number, count: string, fill: number) => void,
     private readonly onView: (view: FilmView) => void,
     private readonly onCaption: (caption: string) => void,
   ) {
@@ -103,15 +109,6 @@ export class FilmPlayer implements Film {
     if (!this.repo) return;
     this.playing = false;
     this.enter(scene, true);
-    this.wake();
-  }
-
-  /** Plays everything from the start. */
-  play() {
-    if (!this.repo) return;
-    this.camera.turnX = this.camera.turnY = 0;
-    this.playing = true;
-    this.enter(0, true);
     this.wake();
   }
 
@@ -271,7 +268,14 @@ export class FilmPlayer implements Film {
     const age = this.clock - this.start;
     if (this.scene === GROUND) {
       pose(this, 0, 0, 1);
-      drawGround(this, null, this.still ? 1 : clamp(age / 1.2), 0);
+      const { status, copying } = this.input;
+      let caption = "";
+      if (status === "pending") caption = "Waiting for its turn";
+      else if (copying) caption = "Copying from GitHub";
+      // While the repo is waited for, the grid is all there is to see, so it is brighter.
+      drawGround(this, null, (this.still ? 1 : clamp(age / 1.2)) * (caption ? 2.5 : 1), 0);
+      if (copying && !this.still) drawLight(this);
+      this.say(caption);
       this.report(null, 0);
       return;
     }
@@ -335,23 +339,34 @@ export class FilmPlayer implements Film {
   /** Writes the counter, and tells the page when the scene or its state has changed. */
   private report(scene: Scene | null, t: number) {
     const part = scene ? scene.progress(t) : 0;
+    let fill = part;
     let count = "";
     if (scene) {
       count = Math.round(scene.total * part).toLocaleString("en");
       // After the wait the pieces have been counted already.
-      if (this.scene === LEARN && this.waited) count = scene.total.toLocaleString("en");
+      if (this.scene === LEARN && this.waited) {
+        count = scene.total.toLocaleString("en");
+        fill = 1;
+      }
       if (this.scene === LEARN && !this.parts.directions && !this.ready) {
         // The backend counts smaller parts of the code, so its share is taken of the pieces.
         const share = this.learned?.total ? this.learned.done / this.learned.total : 0;
         count = `${Math.round(scene.total * share).toLocaleString("en")} of ${count}`;
+        fill = share;
       }
     }
     if (this.counter.textContent !== count) this.counter.textContent = count;
+    // Without motion the line of a step is empty or full.
+    if (scene) this.onStep(this.scene, count, this.still ? Math.floor(fill) : fill);
 
-    const done = part === 1;
-    const waiting = done && this.scene < CONNECT && !canPlay(this.scene + 1, this.parts);
-    if (this.scene === this.view.scene && done === this.view.done && waiting === this.view.waiting) return;
-    this.view = { scene: this.scene, done, waiting };
+    const last = this.scene === CONNECT || !canPlay(this.scene + 1, this.parts);
+    // The last scene stays for good, so its counter ends it.
+    const timeUp = this.still || this.scene === CONNECT || t + LEAVE_SECONDS >= SCENE_SECONDS[this.scene];
+    const over = part === 1 && timeUp;
+    const replay = !this.playing;
+    const { view } = this;
+    if (this.scene === view.scene && over === view.over && last === view.last && replay === view.replay) return;
+    this.view = { scene: this.scene, over, last, replay };
     this.onView(this.view);
   }
 }

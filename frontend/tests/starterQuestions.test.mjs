@@ -60,3 +60,23 @@ test("without names only the questions that need none are kept", () => {
   assert.deepEqual(tabs.map((tab) => tab.label), ["Understand", "Trace", "What can go wrong"]);
   assert.deepEqual(tabs.map((tab) => tab.questions.length), [2, 1, 2]);
 });
+
+test("main parts give the names: the first, the first from another file, and the file of the first", () => {
+  const files = [file("src/requests/a.py", ["one"]), file("src/requests/b.py", ["two"])];
+  const parts = [
+    { file: "src/requests/sessions.py", symbol: "Session.send" },
+    { file: "src/requests/sessions.py", symbol: "Session.request" },
+    { file: "src/requests/adapters.py", symbol: "HTTPAdapter.send" },
+  ];
+  const expected = { file: "sessions.py", name: "Session.send", other: "HTTPAdapter.send" };
+  assert.deepEqual(chooseNames(files, MAIN, parts), expected);
+  assert.deepEqual(chooseNames([], null, parts), expected);
+});
+
+test("without main parts, or with all of them in one file, the names come from the files", () => {
+  const files = [file("src/requests/a.py", ["one"], 3), file("src/requests/b.py", ["two"], 8)];
+  const today = { file: "b.py", name: "two", other: "one" };
+  assert.deepEqual(chooseNames(files, MAIN, []), today);
+  assert.deepEqual(chooseNames(files, MAIN, [{ file: "x.py", symbol: "run" }, { file: "x.py", symbol: "stop" }]), today);
+  assert.equal(chooseNames([], null, []), null);
+});

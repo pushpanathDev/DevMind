@@ -55,10 +55,13 @@ export function Chat(props: Props) {
   const [before, setBefore] = useState<SideView>({ kind: "files" });
 
   const [starterTab, setStarterTab] = useState(0);
+  const { files, status, mainParts } = props.repoFiles;
   const tabs = useMemo(() => {
-    const { main } = buildFileTree(props.repoFiles.files);
-    return starterTabs(chooseNames(props.repoFiles.files, main));
-  }, [props.repoFiles.files]);
+    // No questions until both answers are in, so that they do not change under the reader's eyes.
+    if (mainParts === null || status === "loading") return [];
+    const { main } = buildFileTree(files);
+    return starterTabs(chooseNames(files, main, mainParts));
+  }, [files, status, mainParts]);
   const suggestions = useMemo(() => {
     const open = tabs[starterTab] ?? tabs[0];
     return open ? open.questions.map((question) => question.text) : undefined;
