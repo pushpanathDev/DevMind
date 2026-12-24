@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CodeSide } from "@/components/workspace/CodeSide";
 import { MainArea, SideArea, type TopBarProps } from "@/components/workspace/MainArea";
 import { ResizeHandle } from "@/components/workspace/ResizeHandle";
@@ -15,6 +15,8 @@ import type { ChatMessage, ConversationMode, ConversationOut, ConversationWithMe
 import { Composer, type ComposerHandle } from "./Composer";
 import { Conversation } from "./Conversation";
 import { StarterQuestions } from "./StarterQuestions";
+import { buildFileTree } from "@/lib/fileTree";
+import { chooseNames, starterTabs } from "@/lib/starterQuestions";
 import { TurnView } from "./TurnView";
 
 interface Props {
@@ -51,6 +53,16 @@ export function Chat(props: Props) {
   const [pick, setPick] = useState<SidePick | null>(null);
   /** What the right side showed when the last question was asked. */
   const [before, setBefore] = useState<SideView>({ kind: "files" });
+
+  const [starterTab, setStarterTab] = useState(0);
+  const tabs = useMemo(() => {
+    const { main } = buildFileTree(props.repoFiles.files);
+    return starterTabs(chooseNames(props.repoFiles.files, main));
+  }, [props.repoFiles.files]);
+  const suggestions = useMemo(() => {
+    const open = tabs[starterTab] ?? tabs[0];
+    return open ? open.questions.map((question) => question.text) : undefined;
+  }, [tabs, starterTab]);
 
   const turns = toTurns(messages);
   const isNew = turns.length === 0;
@@ -140,6 +152,7 @@ export function Chat(props: Props) {
             <Composer
               ref={composerRef}
               placeholder={isNew ? "Name a function, a file or a behaviour" : "Ask a follow-up"}
+              suggestions={isNew ? suggestions : undefined}
               rows={isNew ? 2 : 1}
               mode={mode}
               loading={loading}
@@ -148,7 +161,7 @@ export function Chat(props: Props) {
               onStop={stop}
             />
           </div>
-          {isNew && <StarterQuestions onAsk={ask} />}
+          {isNew && <StarterQuestions tabs={tabs} tab={starterTab} onTabChange={setStarterTab} onAsk={ask} />}
         </div>
       </MainArea>
 

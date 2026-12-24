@@ -36,3 +36,27 @@ export function saveCodeShare(share: number): void {
     // Storage may be unavailable in restricted browser contexts.
   }
 }
+
+const FOLDERS_KEY = "devmind_folders_";
+
+/** The folders of a repo that the reader opened (true) or closed (false), by path. */
+export function getFolderChoices(repoId: string): Record<string, boolean> {
+  const choices: Record<string, boolean> = {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(FOLDERS_KEY + repoId) ?? "{}");
+    for (const path of Object.keys(saved)) {
+      if (typeof saved[path] === "boolean") choices[path] = saved[path];
+    }
+  } catch {
+    // Nothing saved, or storage is unavailable.
+  }
+  return choices;
+}
+
+export function saveFolderChoices(repoId: string, choices: Record<string, boolean>): void {
+  try {
+    localStorage.setItem(FOLDERS_KEY + repoId, JSON.stringify(choices));
+  } catch {
+    // Storage may be unavailable in restricted browser contexts.
+  }
+}

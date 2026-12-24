@@ -16,7 +16,7 @@ interface Props {
 
 /** The right side of the chat: the files or the code of one source. */
 export function CodeSide({ repo, repoFiles, view, onViewChange, onPickFile, onClose }: Props) {
-  if (view.kind === "files") return <FilesPanel repoFiles={repoFiles} onPick={onPickFile} onClose={onClose} />;
+  if (view.kind === "files") return <FilesPanel repoId={repo.id} repoFiles={repoFiles} onPick={onPickFile} onClose={onClose} />;
   return (
     <CodePanel
       repo={repo}

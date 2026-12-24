@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { RepoFiles } from "@/hooks/useRepoFiles";
+import { getFolderChoices, saveFolderChoices } from "@/lib/codeHidden";
 import { buildFileTree, type Folder, leadsTo } from "@/lib/fileTree";
 import { fileName } from "@/lib/sources";
 import type { RepoFile } from "@/lib/types";
@@ -69,20 +70,25 @@ function FolderContent({ folder, depth, isOpen, onToggle, onPick }: FolderProps)
 }
 
 interface Props {
+  repoId: string;
   repoFiles: RepoFiles;
   onPick: (path: string) => void;
   onClose?: () => void;
 }
 
 /** The files of the repo. A click on one prepares a question about it. */
-export function FilesPanel({ repoFiles, onPick, onClose }: Props) {
+export function FilesPanel({ repoId, repoFiles, onPick, onClose }: Props) {
   const { files, status, reload } = repoFiles;
   const { root, main } = useMemo(() => buildFileTree(files), [files]);
-  /** Folders that the reader opened or closed, by path. */
-  const [changed, setChanged] = useState<Record<string, boolean>>({});
+  /** Folders that the reader opened or closed, by path. Remembered for each repo. */
+  const [changed, setChanged] = useState(() => getFolderChoices(repoId));
 
   const isOpen = (folder: Folder) => changed[folder.path] ?? leadsTo(folder.path, main);
-  const toggle = (folder: Folder) => setChanged({ ...changed, [folder.path]: !isOpen(folder) });
+  const toggle = (folder: Folder) => {
+    const next = { ...changed, [folder.path]: !isOpen(folder) };
+    setChanged(next);
+    saveFolderChoices(repoId, next);
+  };
 
   let note = "";
   if (status === "loading") note = "Loading the files…";

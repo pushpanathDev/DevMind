@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { getCodeHidden, getCodeShare, saveCodeHidden, saveCodeShare } from "../src/lib/codeHidden.ts";
+import { getCodeHidden, getCodeShare, getFolderChoices, saveCodeHidden, saveCodeShare, saveFolderChoices } from "../src/lib/codeHidden.ts";
 import { buildFileTree } from "../src/lib/fileTree.ts";
 import { chooseSideView, firstSource } from "../src/lib/sources.ts";
 
@@ -99,6 +99,19 @@ test("the split is remembered, and a bad value is ignored", () => {
   assert.equal(getCodeShare(), 0.6);
   saveCodeShare(7);
   assert.equal(getCodeShare(), null);
+});
+
+test("opened and closed folders are remembered for each repo, and bad values are ignored", () => {
+  const saved = new Map();
+  globalThis.localStorage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  assert.deepEqual(getFolderChoices("a"), {});
+  saveFolderChoices("a", { "src/requests": false, tests: true });
+  assert.deepEqual(getFolderChoices("a"), { "src/requests": false, tests: true });
+  assert.deepEqual(getFolderChoices("b"), {});
+  saved.set("devmind_folders_c", JSON.stringify({ docs: "yes", tests: true }));
+  assert.deepEqual(getFolderChoices("c"), { tests: true });
+  saved.set("devmind_folders_d", "not json");
+  assert.deepEqual(getFolderChoices("d"), {});
 });
 
 test("without storage the code side is shown", () => {

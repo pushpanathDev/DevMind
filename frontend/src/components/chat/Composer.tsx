@@ -1,6 +1,6 @@
 "use client";
 
-import { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, Square } from "lucide-react";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import type { ConversationMode } from "@/lib/types";
@@ -23,6 +23,8 @@ export interface ComposerHandle {
 interface Props {
   ref: React.Ref<ComposerHandle>;
   placeholder: string;
+  /** Questions to show after "Try: " while the box is empty. They change every few seconds. */
+  suggestions?: string[];
   rows: number;
   mode: ConversationMode;
   loading: boolean;
@@ -31,9 +33,39 @@ interface Props {
   onStop: () => void;
 }
 
-export function Composer({ ref, placeholder, rows, mode, loading, onModeChange, onAsk, onStop }: Props) {
+export function Composer({ ref, placeholder, suggestions, rows, mode, loading, onModeChange, onAsk, onStop }: Props) {
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [focused, setFocused] = useState(false);
+  const [suggestion, setSuggestion] = useState(0);
+  const [fading, setFading] = useState(false);
+
+  // The next suggestion fades in after a short fade out. It stays still while the reader types,
+  // and for a reader who wants less motion.
+  const suggestionKey = suggestions ? suggestions.join("|") : "";
+  const still = focused || text !== "" || suggestionKey === "";
+  useEffect(() => {
+    setSuggestion(0);
+    setFading(false);
+    if (still || !suggestions || suggestions.length < 2) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const count = suggestions.length;
+    let swap: ReturnType<typeof setTimeout> | undefined;
+    const timer = setInterval(() => {
+      setFading(true);
+      swap = setTimeout(() => {
+        setSuggestion((now) => (now + 1) % count);
+        setFading(false);
+      }, 200);
+    }, 4000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(swap);
+    };
+    // The key stands for the list.
+  }, [suggestionKey, still]);
+
+  const shownPlaceholder = suggestions && suggestions.length > 0 ? `Try: ${suggestions[suggestion % suggestions.length]}` : placeholder;
 
   useKeyboardShortcuts({ onFocusChat: () => inputRef.current?.focus() });
 
@@ -73,14 +105,16 @@ export function Composer({ ref, placeholder, rows, mode, loading, onModeChange, 
         ref={inputRef}
         rows={rows}
         value={text}
-        placeholder={placeholder}
+        placeholder={shownPlaceholder}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
           e.preventDefault();
           ask();
         }}
-        className="block w-full resize-none bg-transparent py-2 text-base leading-normal text-dm-text-1 outline-none placeholder:text-dm-text-3 lg:text-[15.5px]"
+        className={`block w-full resize-none bg-transparent py-2 text-base leading-normal text-dm-text-1 outline-none placeholder:text-dm-text-3 placeholder:transition-opacity placeholder:duration-200 lg:text-[15.5px] ${fading ? "placeholder:opacity-0" : ""}`}
       />
       <div className="-ml-1.5 flex items-center gap-3">
         <div role="group" aria-label="Answer mode" className="flex flex-shrink-0 gap-0.5 text-sm">
