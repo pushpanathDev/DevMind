@@ -22,23 +22,32 @@ Source = tuple[str, int, int]
 # A real file location: a path with a folder, or a name with a code extension.
 # Chunk names like "StateGraph.compile:1177-1236" must not match.
 _CODE_EXT = r"(?:py|pyi|js|jsx|ts|tsx|go|rs|java|rb|kt|cs|cpp|cc|c|h|hpp|php|swift|scala|md|toml|json|ya?ml)"
-FILE_LOCATION_PATTERN = rf"((?:[\w.-]+/)+[\w.-]+\.\w+|[\w-]+\.{_CODE_EXT}):(\d+)-(\d+)"
+_FILE_PATTERN = rf"((?:[\w.-]+/)+[\w.-]+\.\w+|[\w-]+\.{_CODE_EXT})"
+FILE_LOCATION_PATTERN = _FILE_PATTERN + r":(\d+)-(\d+)"
 
 _SYMBOL_CITE_RE = re.compile(r"\[([A-Za-z_][\w.]*):(\d+)-(\d+)\]")
 _CONTEXT_RE = re.compile(
     r"(\s*)\(?\b(?:Context|CONTEXT|Source|SOURCE)[\s  ]+(\d+)\)?"
 )
+# "source 3", "(source 3)" and "source 9/10" in prose, but not "open-source 3" or "source 3.11".
+_PROSE_SOURCE_RE = re.compile(
+    r"[(\[](source +\d+(?:/\d+)*)[)\]]|(?<![\w-])(source +\d+(?:/\d+)*)(?![\w/]|[.:-]\d)", re.I
+)
+# `[f:a-b]`, `[f:a]` or `f:a-b`: inline code that holds only one citation.
+_CODE_CITE_RE = re.compile(r"`+\s*\[?(" + _FILE_PATTERN + r":\d+(?:\s*[-–]\s*\d+)?)\]?\s*`+")
 # Markers the model invents. Seen so far: 【5†L1177-L1185】 【2†source】 【Source 2】
 # 【3:1-22】 【1:~600-610】 【[f:a-b]】 【f:a-b】 【[f:a-b]:c-d】 [source 1: f:a-b]
 # [source 3:c-d] [[f:a-b]†c-d] [[f:a-b]:c-d] [3:c-d]. Each is resolved by fix_citations.resolve.
 _FULLWIDTH_MARK_RE = re.compile(r"(\s*)【([^】]{1,200})】")
 _DOUBLE_MARK_RE = re.compile(r"(\s*)\[(\[[^\[\]]+\][^\[\]]{0,40})\]")
-_SOURCE_MARK_RE = re.compile(r"(\s*)\[(\s*source\s*\d+[^\[\]]{0,80})\]", re.I)
+_SOURCE_MARK_RE = re.compile(r"(\s*)\[(\s*source\s*\d+(?![\d/])[^\[\]]{0,80})\]", re.I)
 _BARE_SOURCE_RE = re.compile(r"\s*\[source\]", re.I)
 # [3:2503-2506]: context block 3, those lines.
 _NUMBER_MARK_RE = re.compile(r"(\s*)\[(\d{1,3}\s*:\s*L?\d+(?:\s*[-–]\s*L?\d+)?)\]")
 # [`f:a-b`](#source-1): a markdown link whose text is the citation.
 _MD_LINK_CITE_RE = re.compile(r"\[`?" + FILE_LOCATION_PATTERN + r"`?\]\([^)\s]*\)")
+# [source 1: `f:a-b`]: backticks around the location inside a marker.
+_MARK_TICKS_RE = re.compile(r"([\[【][^`\[\]【】]{0,40})`(" + FILE_LOCATION_PATTERN + r")`(?=[^`\[\]【】]{0,40}[\]】])")
 _MARK_LOCATION_RE = re.compile(FILE_LOCATION_PATTERN)
 _MARK_NUMBER_RE = re.compile(r"\s*(?:source|context)?\s*(\d+)", re.I)
 _MARK_LINES_RE = re.compile(r"L?(\d+)(?:\s*[-–]\s*L?(\d+))?")
@@ -98,6 +107,15 @@ def fix_citations(text: str, sources: list[list[Source]]) -> str:
         candidates = lookup(m.group(2))
         return f"{m.group(1)}{_cite(candidates)}" if candidates else ""
 
+    def prose_source(m: re.Match) -> str:
+        cites = []
+        for n in re.findall(r"\d+", m.group(0)):
+            candidates = lookup(n)
+            if not candidates:
+                return m.group(0)
+            cites.append(_cite(candidates))
+        return " ".join(cites)
+
     flat = []
     for group in sources:
         for s in group:
@@ -116,18 +134,30 @@ def fix_citations(text: str, sources: list[list[Source]]) -> str:
                 return f"[{path}:{a}-{b}]"
         return m.group(0)
 
-    text = _MD_LINK_CITE_RE.sub(lambda m: f"[{m.group(1)}:{m.group(2)}-{m.group(3)}]", text)
-    text = _FULLWIDTH_MARK_RE.sub(marker, text)
-    for _ in range(3):            # [[[f:a-b]]] loses one bracket pair per pass
-        fixed = _DOUBLE_MARK_RE.sub(marker, text)
-        if fixed == text:
-            break
-        text = fixed
-    text = _SOURCE_MARK_RE.sub(marker, text)
-    text = _NUMBER_MARK_RE.sub(marker, text)
-    text = _BARE_SOURCE_RE.sub("", text)
-    text = _CONTEXT_RE.sub(context, text)
-    return _SYMBOL_CITE_RE.sub(symbol_cite, text)
+    def fix_marks(part: str) -> str:
+        part = _FULLWIDTH_MARK_RE.sub(marker, part)
+        for _ in range(3):            # [[[f:a-b]]] loses one bracket pair per pass
+            part = _DOUBLE_MARK_RE.sub(marker, part)
+        part = _SOURCE_MARK_RE.sub(marker, part)
+        part = _PROSE_SOURCE_RE.sub(prose_source, part)
+        part = _NUMBER_MARK_RE.sub(marker, part)
+        part = _BARE_SOURCE_RE.sub("", part)
+        part = _CONTEXT_RE.sub(context, part)
+        return _SYMBOL_CITE_RE.sub(symbol_cite, part)
+
+    def fix_line(line: str) -> str:
+        line = _MD_LINK_CITE_RE.sub(lambda m: f"[{m.group(1)}:{m.group(2)}-{m.group(3)}]", line)
+        line = _MARK_TICKS_RE.sub(r"\1\2", line)
+        parts = _INLINE_CODE_RE.split(line)
+        for i in range(0, len(parts), 2):      # the odd parts are inline code
+            parts[i] = fix_marks(parts[i])
+        for i in range(1, len(parts), 2):
+            m = _CODE_CITE_RE.fullmatch(parts[i])
+            if m:                              # only a citation: no code
+                parts[i] = f"[{m.group(1)}]"
+        return "".join(parts)
+
+    return _change_prose(text, fix_line)
 
 
 # ─── Unknown file paths ───────────────────────────────────────────────────────

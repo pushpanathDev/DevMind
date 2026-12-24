@@ -176,6 +176,79 @@ def test_more_eval_forms_including_invisible_characters():
     assert fix_citations("see the [source code](http://x) here", S) == "see the [source code](http://x) here"
 
 
+def test_citation_alone_in_inline_code_loses_its_backticks():
+    assert fix_citations("see `[src/app.py:10-20]`.", SOURCES) == "see [src/app.py:10-20]."
+    assert fix_citations("see `[src/app.py:10]`.", SOURCES) == "see [src/app.py:10]."
+    assert fix_citations("- `run` `[a/b.py:1-2]` and `[a/c.py:3-4]`", SOURCES) == \
+        "- `run` [a/b.py:1-2] and [a/c.py:3-4]"
+
+
+@pytest.mark.parametrize("text", [
+    "`src/app.py` and `run()`",
+    "`see [src/app.py:10-20]`",
+    "`a` [src/app.py:10-20] `b`",
+    "```\n`[src/app.py:10-20]`\n```",
+])
+def test_other_code_keeps_its_backticks(text):
+    assert fix_citations(text, SOURCES) == text
+
+
+def test_lowercase_source_labels_become_citations():
+    a, b = "[libs/a/state.py:1177-1236]", "[libs/b/_loop.py:1198-1345]"
+    assert fix_citations("Built in source 1.", SOURCES) == f"Built in {a}."
+    assert fix_citations("Saved (source 2), then (see source 1).", SOURCES) == f"Saved {b}, then (see {a})."
+    assert fix_citations("Both in source 1/2.", SOURCES) == f"Both in {a} {b}."
+    assert fix_citations("Both (Source 1/2).", SOURCES) == f"Both {a} {b}."
+
+
+@pytest.mark.parametrize("text", [
+    "in source 9",
+    "in source 1/9",
+    "in source 0",
+    "resource 1, open-source 2, source 1.5",
+    "the name `source 1` is code",
+    "```\nsource 1\n```",
+])
+def test_lowercase_source_that_is_no_label_stays(text):
+    assert fix_citations(text, SOURCES) == text
+
+
+@pytest.mark.parametrize("text", [
+    "use `x[1:2]` and `m[0:3]` here",
+    "```python\ny = x[1:2]\nz = a[[1, 2]]\n# Source 1\n```",
+])
+def test_code_is_not_read_as_a_citation(text):
+    assert fix_citations(text, SOURCES) == text
+
+
+def test_bracketed_slash_source_becomes_both_citations():
+    out = fix_citations("Both [source 1/2].", SOURCES)
+    assert out == "Both [libs/a/state.py:1177-1236] [libs/b/_loop.py:1198-1345]."
+
+
+def test_marker_right_after_a_code_block_is_converted():
+    out = fix_citations("```\nx[1:2]\n```\n【2†source】", SOURCES)
+    assert out == "```\nx[1:2]\n```\n[libs/b/_loop.py:1198-1345]"
+
+
+@pytest.mark.parametrize("text", [
+    "【`libs/a/state.py:1180-1190`】",
+    "[source 1: `libs/a/state.py:1180-1190`]",
+    "[`libs/a/state.py:1180-1190`]",
+    "`libs/a/state.py:1180-1190`",
+])
+def test_backticked_location_becomes_a_citation(text):
+    assert fix_citations(f"See {text}.", SOURCES) == "See [libs/a/state.py:1180-1190]."
+
+
+@pytest.mark.parametrize("text", [
+    "`x[1:2]` and `localhost:8000`",
+    "```\n【`libs/a/state.py:1180-1190`】\n[source 1: `libs/a/state.py:1180-1190`]\n`libs/a/state.py:1180-1190`\n```",
+])
+def test_backticked_code_stays(text):
+    assert fix_citations(text, SOURCES) == text
+
+
 def test_triple_brackets():
     assert fix_citations("x [[[libs/a/state.py:1079-1090]]] y", SOURCES) == "x [libs/a/state.py:1079-1090] y"
 

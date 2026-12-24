@@ -1,0 +1,188 @@
+{
+  "commits": {
+    "requests": "76dfda3"
+  },
+  "questions": [
+    {
+      "id": "q01",
+      "repo": "requests",
+      "question": "I send an Authorization header and the server redirects me to a different host. Is my header sent to the new host, and can the redirected request still end up with a login I never passed?",
+      "expected_files": [
+        "src/requests/sessions.py",
+        "src/requests/utils.py"
+      ],
+      "must_terms": [
+        "should_strip_auth",
+        "rebuild_auth",
+        "get_netrc_auth"
+      ],
+      "type": "a",
+      "hops": "sessions.py: resolve_redirects calls rebuild_auth; should_strip_auth is true for another hostname, so Authorization is deleted. Then, if trust_env is on, get_netrc_auth (utils.py) looks up the new host in the netrc file and prepare_auth adds that login."
+    },
+    {
+      "id": "q02",
+      "repo": "requests",
+      "question": "With HTTPDigestAuth the first request gets a 401 and I still receive the final page. Where is the second request sent from, and what stops it from trying again and again when the password is wrong?",
+      "expected_files": [
+        "src/requests/auth.py",
+        "src/requests/sessions.py",
+        "src/requests/hooks.py"
+      ],
+      "must_terms": [
+        "handle_401",
+        "dispatch_hook",
+        "num_401_calls"
+      ],
+      "type": "a",
+      "hops": "auth.py: __call__ registers handle_401 as a response hook. sessions.py: Session.send runs dispatch_hook (hooks.py) after the adapter returned. handle_401 builds the digest header and sends a copy through r.connection.send. num_401_calls must be under 2, so a second 401 is returned as it is."
+    },
+    {
+      "id": "q03",
+      "repo": "requests",
+      "question": "I upload an open file with POST and the server answers with a 307 redirect. How does the second request get the whole file again, and when does that fail?",
+      "expected_files": [
+        "src/requests/models.py",
+        "src/requests/sessions.py",
+        "src/requests/utils.py"
+      ],
+      "must_terms": [
+        "_body_position",
+        "rewind_body",
+        "UnrewindableBodyError"
+      ],
+      "type": "d",
+      "hops": "models.py: prepare_body stores body.tell() in _body_position, or object() when tell fails. sessions.py: resolve_redirects keeps the body for 307 and 308 and calls rewind_body. utils.py: rewind_body seeks back; it raises UnrewindableBodyError without seek, without an integer position, or when seek raises OSError."
+    },
+    {
+      "id": "q04",
+      "repo": "requests",
+      "question": "I set session.verify to False but my HTTPS calls still check certificates on a machine that has REQUESTS_CA_BUNDLE set. Why, and which code finally hands the certificate file to the connection?",
+      "expected_files": [
+        "src/requests/sessions.py",
+        "src/requests/adapters.py"
+      ],
+      "must_terms": [
+        "merge_environment_settings",
+        "REQUESTS_CA_BUNDLE",
+        "cert_verify"
+      ],
+      "type": "d",
+      "hops": "sessions.py: Session.request passes verify=None, so merge_environment_settings puts the REQUESTS_CA_BUNDLE path in it; merge_setting then prefers that value over session.verify. adapters.py: cert_verify sets cert_reqs to CERT_REQUIRED and ca_certs or ca_cert_dir on the connection."
+    },
+    {
+      "id": "q05",
+      "repo": "requests",
+      "question": "If the server is too slow, do I get the same exception when it never sends headers as when it stops in the middle of a body I read with stream=True? Where is each one raised?",
+      "expected_files": [
+        "src/requests/adapters.py",
+        "src/requests/models.py"
+      ],
+      "must_terms": [
+        "ReadTimeoutError",
+        "ReadTimeout",
+        "ConnectionError"
+      ],
+      "type": "e",
+      "hops": "No. adapters.py: HTTPAdapter.send turns urllib3's ReadTimeoutError into ReadTimeout. models.py: iter_content turns the same ReadTimeoutError into ConnectionError, so 'except Timeout' misses it."
+    },
+    {
+      "id": "q06",
+      "repo": "requests",
+      "question": "A server sends an HTML page in UTF-8 but no charset in its headers, and response.text shows broken characters. Where was the wrong encoding chosen, and when would Requests guess the encoding instead?",
+      "expected_files": [
+        "src/requests/adapters.py",
+        "src/requests/utils.py",
+        "src/requests/models.py"
+      ],
+      "must_terms": [
+        "get_encoding_from_headers",
+        "ISO-8859-1",
+        "apparent_encoding"
+      ],
+      "type": "a",
+      "hops": "adapters.py: build_response sets response.encoding from get_encoding_from_headers. utils.py: a text content type without charset gives ISO-8859-1. models.py: text uses apparent_encoding only when encoding is None, for example without a Content-Type header."
+    },
+    {
+      "id": "q07",
+      "repo": "requests",
+      "question": "What calls extract_cookies_to_jar, and which cookie jar does each caller fill?",
+      "expected_files": [
+        "src/requests/adapters.py",
+        "src/requests/auth.py",
+        "src/requests/sessions.py"
+      ],
+      "must_terms": [
+        "build_response",
+        "handle_401",
+        "resolve_redirects"
+      ],
+      "type": "b",
+      "hops": "adapters.py build_response: response.cookies. auth.py handle_401: the jar of the copied request. sessions.py resolve_redirects: the jar of the redirected request, then the session's jar. sessions.py Session.send: the session's jar, also for each response in history."
+    },
+    {
+      "id": "q08",
+      "repo": "requests",
+      "question": "I have HTTPS_PROXY and NO_PROXY set. How does Requests decide that one host skips the proxy, and is that decided again when I get redirected to another host?",
+      "expected_files": [
+        "src/requests/sessions.py",
+        "src/requests/utils.py"
+      ],
+      "must_terms": [
+        "should_bypass_proxies",
+        "get_environ_proxies",
+        "rebuild_proxies"
+      ],
+      "type": "a",
+      "hops": "sessions.py: merge_environment_settings calls get_environ_proxies (utils.py), which returns nothing when should_bypass_proxies matches the host against no_proxy. On a redirect rebuild_proxies calls resolve_proxies, which asks should_bypass_proxies again for the new url."
+    },
+    {
+      "id": "q09",
+      "repo": "requests",
+      "question": "When response.json() fails, can I catch the error both as a normal json error and as a requests error? What happens to that if simplejson is installed?",
+      "expected_files": [
+        "src/requests/models.py",
+        "src/requests/exceptions.py",
+        "src/requests/compat.py"
+      ],
+      "must_terms": [
+        "InvalidJSONError",
+        "CompatJSONDecodeError",
+        "simplejson"
+      ],
+      "type": "d",
+      "hops": "models.py: json() catches JSONDecodeError and raises requests' own. exceptions.py: that class inherits InvalidJSONError (a RequestException) and CompatJSONDecodeError. compat.py: with simplejson installed the compat error is simplejson's, a ValueError but not the standard json.JSONDecodeError."
+    },
+    {
+      "id": "q10",
+      "repo": "requests",
+      "question": "I pass cookies= to one session.get call and the next call does not send them, but a cookie set by the server is sent every time. Which code makes that difference?",
+      "expected_files": [
+        "src/requests/sessions.py",
+        "src/requests/cookies.py"
+      ],
+      "must_terms": [
+        "merge_cookies",
+        "extract_cookies_to_jar",
+        "prepare_request"
+      ],
+      "type": "e",
+      "hops": "sessions.py: prepare_request merges the session's cookies and the call's cookies into a new RequestsCookieJar with merge_cookies (cookies.py), so the session's own jar never gets them. Session.send calls extract_cookies_to_jar with self.cookies, which stores the server's cookies."
+    },
+    {
+      "id": "q11",
+      "repo": "requests",
+      "question": "How does Requests store responses on disk and check with the ETag whether a saved copy is still fresh?",
+      "negative": true,
+      "expected_files": [],
+      "must_terms": []
+    },
+    {
+      "id": "q12",
+      "repo": "requests",
+      "question": "Where does Requests switch a connection to HTTP/2 and send several requests over it at once?",
+      "negative": true,
+      "expected_files": [],
+      "must_terms": []
+    }
+  ]
+}
