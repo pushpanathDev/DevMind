@@ -1,57 +1,45 @@
 "use client";
 
+import { CodeSample } from "@/components/CodeSample";
 import { Header } from "@/components/Header";
 import { AddRepoForm } from "@/components/home/AddRepoForm";
-import { ExampleAnswer } from "@/components/home/ExampleAnswer";
 import { RepoList } from "@/components/home/RepoList";
 import { useRepos } from "@/hooks/useRepos";
 
-function HowItWorks() {
-  return (
-    <section
-      aria-labelledby="how"
-      className="flex flex-wrap gap-x-[clamp(24px,4vw,64px)] gap-y-5 border-t border-dm-border px-page pb-9 pt-[30px] text-dm-text-2"
-    >
-      <h2 id="how" className="flex-[1_1_200px] text-[22px] font-bold leading-[1.2] tracking-[-0.02em] text-dm-text-1">
-        How it finds the answer
-      </h2>
-      <p className="flex-[1_1_220px]">
-        <b className="text-dm-text-1">Reads by structure.</b> Files are split at functions and classes, so
-        each result makes sense on its own.
-      </p>
-      <p className="flex-[1_1_220px]">
-        <b className="text-dm-text-1">Searches twice.</b> By exact words and by meaning, then ranks the
-        results together.
-      </p>
-      <p className="flex-[1_1_220px]">
-        <b className="text-dm-text-1">Follows the calls.</b> Agent mode opens callers and definitions in
-        other files.
-      </p>
-    </section>
-  );
-}
+/** The same as max_repos_per_user in the backend. */
+const MAX_REPOS = 3;
 
 export default function HomePage() {
   const list = useRepos();
 
+  // Repos being deleted no longer count.
+  let used = 0;
+  for (const repo of list.repos) {
+    if (!list.collapsedIds.includes(repo.id)) used++;
+  }
+
+  let summary = "";
+  if (!list.loading && !list.loadFailed && used === 0) {
+    summary = "No repositories yet. Paste a GitHub address to add your first one.";
+  } else if (used > 0) {
+    summary = `${used} of ${MAX_REPOS} in use.`;
+    if (used >= MAX_REPOS) summary += " Delete one to add another.";
+  }
+
   return (
     <div className="flex min-h-screen flex-col leading-[1.55]">
       <Header />
-      <div className="flex flex-1 flex-wrap items-stretch">
-        <main className="flex min-w-0 flex-[1_1_520px] flex-col gap-[26px] px-page pb-12 pt-[clamp(36px,5.4vw,84px)]">
-          <h1 className="text-balance text-[clamp(42px,5.3vw,78px)] font-bold leading-[.98] tracking-[-0.045em]">
-            Ask a codebase. See the lines that answer.
-          </h1>
-          <p className="max-w-[34em] text-lg leading-[1.55] text-dm-text-2">
-            Paste a public GitHub repo. DevMind reads the code and answers your questions with the exact
-            file and lines behind each claim.
-          </p>
+      <main className="flex flex-1 flex-col gap-[26px] px-page pb-8 pt-[22px]">
+        <div className="flex flex-wrap items-end justify-between gap-5">
+          <div className="min-w-0">
+            <h1 className="text-[30px] font-bold leading-[1.2] tracking-[-0.025em]">Your repositories</h1>
+            <p className="mt-1 min-h-[1.55em] text-dm-text-2">{summary}</p>
+          </div>
           <AddRepoForm onAdd={list.add} />
-          <RepoList list={list} />
-        </main>
-        <ExampleAnswer />
-      </div>
-      <HowItWorks />
+        </div>
+        <RepoList list={list} />
+        <CodeSample layout="side" />
+      </main>
     </div>
   );
 }

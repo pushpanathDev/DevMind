@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Files } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { fileName, githubLink, linesToHighlight, type SourceSelection, symbolName } from "@/lib/sources";
 import type { ContextChunk, Repo } from "@/lib/types";
@@ -28,19 +28,26 @@ export function CodePanel({ repo, contexts, source, onMove, onOpenFiles, onClose
   );
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div className="flex min-w-0 flex-1 flex-col [container-type:inline-size]">
       <SideHeader onClose={onClose}>
-        <h2 title={chunk.file} className="flex min-w-0 flex-1 items-baseline gap-2.5 max-sm:basis-full max-sm:pt-3">
+        <h2 title={chunk.file} className="flex min-w-[10rem] flex-[1_1_0] items-baseline gap-2.5 max-sm:basis-full max-sm:pt-3">
           <span className="min-w-0 truncate font-semibold">{fileName(chunk.file)}</span>
-          {symbol && <span className="min-w-0 flex-shrink-[3] truncate text-sm text-dm-text-2">{symbol}</span>}
+          {symbol && (
+            <span className="min-w-0 flex-shrink-[3] truncate text-sm text-dm-text-2 [@container_(max-width:520px)]:hidden">
+              {symbol}
+            </span>
+          )}
         </h2>
         <div className="flex items-center gap-1 max-sm:-ml-3">
+          {/* Under 520px the name needs the room: "Files" becomes an icon. */}
           <button
             type="button"
             onClick={onOpenFiles}
-            className="min-h-11 rounded-[9px] px-2.5 text-sm font-semibold text-dm-code -outline-offset-2 transition-colors hover:bg-dm-elevated lg:min-h-9"
+            title="Files"
+            className="flex min-h-11 items-center justify-center rounded-[9px] px-2.5 text-sm font-semibold text-dm-code -outline-offset-2 transition-colors hover:bg-dm-elevated lg:min-h-9 [@container_(max-width:520px)]:w-11 [@container_(max-width:520px)]:px-0 lg:[@container_(max-width:520px)]:w-9"
           >
-            Files
+            <Files aria-hidden="true" className="hidden h-4 w-4 [@container_(max-width:520px)]:block" />
+            <span className="[@container_(max-width:520px)]:sr-only">Files</span>
           </button>
           {/* aria-disabled keeps the focus on the button at both ends. */}
           <button type="button" onClick={() => !isFirst && onMove(index - 1)} aria-disabled={isFirst} aria-label="Previous source" title="Previous source" className={SIDE_ICON_CLASS}>

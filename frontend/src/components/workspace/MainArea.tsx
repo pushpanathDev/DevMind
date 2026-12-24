@@ -1,4 +1,5 @@
-import { Maximize2, Menu, Minimize2, PanelRight, Search } from "lucide-react";
+import { Maximize2, Menu, Minimize2, PanelRight } from "lucide-react";
+import { SearchField } from "@/components/SearchField";
 import { GAP_PX, type CodeLayout } from "@/lib/codeSplit";
 import { SIDE_ICON_CLASS } from "./SideHeader";
 
@@ -42,16 +43,9 @@ export function MainArea({ repoName, chatTitle, onOpenRail, onOpenPalette, sideB
             {sideButton.label}
           </button>
         )}
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          aria-keyshortcuts="Control+K"
-          className="hidden h-[34px] w-[200px] flex-shrink-0 items-center gap-2 rounded-[9px] border border-dm-border-strong bg-dm-surface/70 px-2.5 text-[13.5px] text-dm-text-3 transition-colors hover:border-dm-control hover:text-dm-text-2 lg:flex"
-        >
-          <Search aria-hidden="true" className="h-4 w-4" />
-          Search
-          <kbd className="ml-auto font-sans text-xs">Ctrl K</kbd>
-        </button>
+        <div className="hidden flex-shrink-0 lg:block">
+          <SearchField onClick={onOpenPalette} />
+        </div>
       </div>
       {children}
     </main>

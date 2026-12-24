@@ -8,7 +8,7 @@ function LogoMark() {
 
 export function Logo() {
   return (
-    <span className="flex items-center gap-2.5 text-lg font-bold tracking-[-0.02em]">
+    <span className="flex items-center gap-2.5 text-[17px] font-bold tracking-[-0.02em]">
       <LogoMark />
       DevMind
     </span>

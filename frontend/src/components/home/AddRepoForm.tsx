@@ -30,13 +30,13 @@ export function AddRepoForm({ onAdd }: { onAdd: (url: string) => Promise<Repo> }
   };
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-w-0 flex-[0_1_520px] flex-col gap-3">
       {/* noValidate: the server checks the URL and explains what is wrong. */}
       <form
         noValidate
         aria-label="Add a repository"
         onSubmit={handleSubmit}
-        className={`flex flex-wrap gap-2 rounded-2xl border bg-dm-surface p-2 ${error ? "border-red-400" : "border-[#343a42]"}`}
+        className={`flex gap-1.5 rounded-xl border bg-dm-surface p-[5px] ${error ? "border-red-400" : "border-[#2e343f]"}`}
       >
         <label htmlFor="repo-url" className="sr-only">GitHub repository URL</label>
         <input
@@ -49,14 +49,14 @@ export function AddRepoForm({ onAdd }: { onAdd: (url: string) => Promise<Repo> }
           aria-invalid={error !== null}
           aria-describedby={error ? "repo-url-error" : undefined}
           placeholder="https://github.com/owner/repo"
-          className="h-[52px] min-w-0 flex-[1_1_260px] rounded-[9px] bg-transparent px-3 font-mono text-base text-dm-text-1 placeholder:text-dm-text-3"
+          className="h-11 min-w-0 flex-1 rounded-lg bg-transparent px-3 font-mono text-base sm:h-[38px] sm:text-sm text-dm-text-1 placeholder:text-dm-text-3"
         />
         <button
           type="submit"
           aria-disabled={submitting}
-          className={`h-[52px] flex-grow rounded-[10px] bg-dm-text-1 px-6 font-bold text-dm-base transition-opacity sm:flex-grow-0 ${submitting ? "cursor-wait opacity-70" : "hover:opacity-90"}`}
+          className={`min-h-11 flex-shrink-0 rounded-lg sm:min-h-[38px] bg-dm-text-1 px-[18px] font-semibold text-dm-base transition-opacity ${submitting ? "cursor-wait opacity-70" : "hover:opacity-90"}`}
         >
-          {submitting ? "Adding the repo…" : "Read this repo"}
+          {submitting ? "Adding…" : "Add repo"}
         </button>
       </form>
       {error && (

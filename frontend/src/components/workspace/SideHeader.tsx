@@ -13,7 +13,7 @@ interface Props {
 export function SideHeader({ onClose, children }: Props) {
   return (
     <div className={`flex flex-shrink-0 items-start gap-1 border-b border-dm-border pl-[22px] text-[15px] ${onClose ? "pr-3.5" : "pr-[94px]"}`}>
-      <div className="flex min-h-[55px] min-w-0 flex-1 items-center gap-1 max-sm:flex-wrap">{children}</div>
+      <div className="flex min-h-[55px] min-w-0 flex-1 items-center gap-1 flex-wrap">{children}</div>
       {onClose && (
         <button type="button" onClick={onClose} aria-label="Close" title="Close" className={`mt-1.5 lg:mt-2.5 ${SIDE_ICON_CLASS}`}>
           <X aria-hidden="true" className="h-5 w-5" />

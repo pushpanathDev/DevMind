@@ -37,7 +37,7 @@ const config: Config = {
       },
       spacing: {
         /** Left and right padding of a page. */
-        page: "clamp(18px, 3.4vw, 52px)",
+        page: "clamp(18px, 2.5vw, 36px)",
       },
       maxWidth: {
         /** Longer lines of text are hard to read. */
@@ -56,6 +56,10 @@ const config: Config = {
         "glow-main":
           "radial-gradient(70% 46% at 78% 0%, rgba(84,140,255,.16), rgba(84,140,255,0) 70%), radial-gradient(50% 34% at 0% 100%, rgba(255,138,110,.08), rgba(255,138,110,0) 70%)",
         "found-lines": "linear-gradient(90deg, rgba(140,200,255,.2), rgba(140,200,255,.06))",
+        /* The soft corner of a repo card: blue, coral, rose. */
+        "card-blue":  "radial-gradient(90% 90% at 100% 0%, rgba(84,140,255,.26), rgba(84,140,255,0) 70%)",
+        "card-coral": "radial-gradient(90% 90% at 100% 0%, rgba(255,138,110,.26), rgba(255,138,110,0) 70%)",
+        "card-rose":  "radial-gradient(90% 90% at 100% 0%, rgba(214,96,140,.26), rgba(214,96,140,0) 70%)",
         "beam": "linear-gradient(180deg, rgba(140,200,255,0), rgba(140,200,255,.16))",
         "sweep": "linear-gradient(90deg, rgba(84,140,255,0), rgba(84,140,255,.2) 50%, rgba(84,140,255,0))",
       },
@@ -68,7 +72,8 @@ const config: Config = {
         "from-right":  "from-right 0.25s ease-out",
         "scale-in":    "scale-in 0.2s ease-out",
         "pulse-soft":  "pulse-soft 2.5s ease-in-out infinite",
-        "find-lines":  "find-lines 5s cubic-bezier(.6,0,.2,1)",
+        "find-lines":  "find-lines 8s cubic-bezier(.6,0,.2,1) infinite",
+        "say":         "say 8s ease-out infinite",
         "sweep":       "sweep 2.8s ease-in-out infinite",
         /* The pictures of the search. Each one is over within the 1.2 s that a scene stays. */
         "appear":      "fade-in 0.25s ease-out both",
@@ -99,11 +104,15 @@ const config: Config = {
           "0%, 100%": { opacity: "1" },
           "50%":      { opacity: "0.5" },
         },
-        /* The code lines on the login page are 27px high. From lines 1-2 over 3-4 to 5-9. */
+        /* Each code line is 27px high. The bar rests on lines 5-6 and starts on lines 1-2. */
         "find-lines": {
-          "0%, 25%":  { transform: "translateY(-108px)", height: "54px" },
-          "42%, 65%": { transform: "translateY(-54px)", height: "54px" },
-          "85%":      { transform: "translateY(0)", height: "135px" },
+          "0%, 14%":  { transform: "translateY(-108px)" },
+          "30%, 46%": { transform: "translateY(-54px)" },
+          "64%, 100%": { transform: "translateY(0)" },
+        },
+        "say": {
+          "0%, 66%":   { opacity: "0", transform: "translateY(8px)" },
+          "74%, 100%": { opacity: "1", transform: "none" },
         },
         "sweep": {
           from: { transform: "translateX(-100%)" },

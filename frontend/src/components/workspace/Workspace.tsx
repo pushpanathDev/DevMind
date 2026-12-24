@@ -43,8 +43,8 @@ export function Workspace({ repo, onReindex, onDelete }: Props) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  /** A line above the chat, such as an action that failed. */
-  const [notice, setNotice] = useState<string | null>(null);
+  /** A line above the chat, such as an action that failed. A failed re-index leaves the old index in use. */
+  const [notice, setNotice] = useState<string | null>(repo.error || null);
 
   useKeyboardShortcuts({ onCommandPalette: () => setPaletteOpen(true) });
 
