@@ -86,3 +86,25 @@ def all_calls(repo_id: str) -> list[tuple]:
             .filter(CallEdge.repo_id == repo_id, CallEdge.edge_type == "call", CallEdge.callee_file.isnot(None))
             .all()
         )
+
+
+# ─── Main functions ────────────────────────────────────────────────────────────
+
+# repo id -> the result of main_parts; dropped when the repo is re-indexed or deleted.
+_main_parts: dict[str, list[dict]] = {}
+
+
+def main_parts(repo_id: str) -> list[dict]:
+    """Up to 8 {file, symbol} of the functions that hold the repo together, best first; [] without call edges."""
+    if repo_id not in _main_parts:
+        from ..retrieval import pinning
+
+        parts = []
+        for record in pinning.main_code(repo_id):
+            parts.append({"file": record["file_path"], "symbol": record["symbol"].split(":")[0]})
+        _main_parts[repo_id] = parts
+    return _main_parts[repo_id]
+
+
+def forget_main_parts(repo_id: str) -> None:
+    _main_parts.pop(repo_id, None)

@@ -19,6 +19,7 @@ from ..ingestion import call_graph, chunker, cloner, deduplicator, progress as p
 from ..retrieval import chunk_store, embedder
 from ..security import repo_name_from_url, validate_git_url
 from ..user_errors import UserFacingError
+from . import film_service, graph_service
 
 logger = logging.getLogger("devmind.ingestion")
 
@@ -38,6 +39,8 @@ def delete_repo(repo_id: str) -> bool:
         session.commit()
 
     chunk_store.forget(repo_id)
+    graph_service.forget_main_parts(repo_id)
+    film_service.forget(repo_id)
     call_graph.delete_call_graph(repo_id)
     cloner.cleanup_repo(get_settings().repos_dir / repo_id)
     logger.info("Deleted repo %s", repo_id)
@@ -109,6 +112,7 @@ def run_ingestion(repo_id: str) -> None:
 
     # Only the cached copy, to free memory: the stored chunks stay.
     chunk_store.forget(repo_id)
+    film_service.forget(repo_id)
 
     try:
         prog.emit(repo_id, "clone", "start")
@@ -117,10 +121,12 @@ def run_ingestion(repo_id: str) -> None:
 
         prog.emit(repo_id, "parse", "start")
         source_files = walker.discover_source_files(repo_dir)
+        film_service.add(repo_id, "files", source_files)
         prog.emit(repo_id, "parse", "done", f"{len(source_files)} files")
 
         prog.emit(repo_id, "chunk", "start")
         chunks = chunker.chunk_repo(source_files, repo_id)
+        film_service.add(repo_id, "pieces", chunks)
         prog.emit(repo_id, "chunk", "done", f"{len(chunks)} chunks")
 
         if len(chunks) > settings.max_chunks:
@@ -148,19 +154,25 @@ def run_ingestion(repo_id: str) -> None:
         texts = []
         for c in chunks:
             texts.append(_embedding_text(c))
-        embeddings = embedder.embed_texts(texts)
+        embeddings = embedder.embed_texts(
+            texts,
+            on_batch=lambda done, total: prog.emit(repo_id, "embed", "progress", sample={"done": done, "total": total}),
+        )
         logger.info("Embedded %d chunks for repo %s in %.2fs", len(chunks), repo_id, time.perf_counter() - started)
+        film_service.add(repo_id, "space", embeddings)
         prog.emit(repo_id, "embed", "done")
 
         chunks, embeddings = deduplicator.deduplicate(chunks, embeddings)
 
         prog.emit(repo_id, "index", "start")
         edges = call_graph.extract_edges(source_files, chunks, repo_id)
+        film_service.add(repo_id, "calls", edges)
         commit_sha = _head_sha(repo_dir)
         with SessionLocal() as session:
             repo = session.get(Repo, repo_id)
             if repo is None:
                 logger.warning("run_ingestion: repo %s was deleted while indexing", repo_id)
+                film_service.forget(repo_id)
                 return
             chunk_store.replace_chunks(session, repo_id, chunks, embeddings)
             call_graph.persist_edges(session, repo_id, edges)
@@ -175,6 +187,7 @@ def run_ingestion(repo_id: str) -> None:
             prog.emit(repo_id, "index", "done", f"{len(edges)} call edges")
             session.commit()
         chunk_store.forget(repo_id)
+        graph_service.forget_main_parts(repo_id)
         logger.info("Ingested repo %s: %d files, %d chunks, %d call edges",
                     repo_id, len(source_files), len(chunks), len(edges))
     except Exception as exc:  # noqa: BLE001
@@ -188,5 +201,6 @@ def run_ingestion(repo_id: str) -> None:
             _set_status(repo_id, status="failed", error=reason)
     finally:
         prog.cleanup(repo_id)
+        film_service.finish(repo_id)
         if settings.delete_repo_after_index:
             cloner.cleanup_repo(repo_dir)

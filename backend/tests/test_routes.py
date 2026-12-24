@@ -103,6 +103,84 @@ def test_files_endpoint_checks_login_and_owner(client):
     assert client.get("/repos/r1/files").status_code == 401
 
 
+def _record(symbol, path):
+    return {"id": f"{path}:{symbol}", "file_path": path, "start_line": 1, "end_line": 20, "language": "python",
+            "symbol": symbol, "kind": "function", "code": f"def {symbol}(): ...", "chunk_type": "code"}
+
+
+def _fake_graph(monkeypatch, records, calls):
+    from app.services import graph_service, symbol_lookup
+
+    graph_service._main_parts.clear()
+    monkeypatch.setattr(symbol_lookup, "_load_records", lambda repo_id: records)
+    monkeypatch.setattr(graph_service, "all_calls", lambda repo_id: calls)
+
+
+def test_main_parts_endpoint_lists_the_main_functions_best_first(client, monkeypatch):
+    records = [_record("run", "app/run.py"), _record("load", "app/load.py"), _record("clean", "app/clean.py")]
+    # load is called by run and calls clean, so it scores 3 * 2 against 1 * 4 for run; clean calls nothing.
+    calls = [("app/run.py", "run", "app/load.py", "load", 1), ("app/load.py", "load", "app/clean.py", "clean", 2)]
+    _fake_graph(monkeypatch, records, calls)
+    assert client.get("/repos/r1/main-parts").json() == [
+        {"file": "app/load.py", "symbol": "load"}, {"file": "app/run.py", "symbol": "run"},
+    ]
+
+
+def test_main_parts_endpoint_is_empty_without_call_edges(client, monkeypatch):
+    _fake_graph(monkeypatch, [_record("run", "app/run.py")], [])
+    response = client.get("/repos/r1/main-parts")
+    assert response.status_code == 200 and response.json() == []
+
+
+def test_main_parts_endpoint_checks_login_and_owner(client, monkeypatch):
+    _fake_graph(monkeypatch, [], [])
+    assert client.get("/repos/r2/main-parts").status_code == 403
+    assert client.get("/repos/nope/main-parts").status_code == 404
+    app.dependency_overrides.pop(get_current_user)
+    assert client.get("/repos/r1/main-parts").status_code == 401
+
+
+def test_main_parts_are_kept_per_repo_until_it_is_reindexed_or_deleted(client, monkeypatch):
+    from app.services import graph_service, ingestion_service, symbol_lookup
+
+    records = [_record("run", "app/run.py"), _record("load", "app/load.py")]
+    calls = [("app/run.py", "run", "app/load.py", "load", 1)]
+    _fake_graph(monkeypatch, records, calls)
+    assert client.get("/repos/r1/main-parts").json() == [{"file": "app/run.py", "symbol": "run"}]
+
+    # Changed data is not seen while the result is kept.
+    monkeypatch.setattr(graph_service, "all_calls", lambda repo_id: [])
+    assert client.get("/repos/r1/main-parts").json() == [{"file": "app/run.py", "symbol": "run"}]
+    assert "r1" in graph_service._main_parts
+
+    graph_service.forget_main_parts("r1")      # what a finished re-index does
+    assert client.get("/repos/r1/main-parts").json() == []
+
+    graph_service._main_parts["r1"] = [{"file": "x.py", "symbol": "x"}]
+    monkeypatch.setattr(symbol_lookup, "_load_records", lambda repo_id: [])
+    assert ingestion_service.delete_repo("r1")
+    assert "r1" not in graph_service._main_parts
+
+
+def test_film_endpoint_returns_what_is_known_so_far(client, monkeypatch):
+    from app.services import film_service
+
+    monkeypatch.setattr(film_service, "_films", {})
+    assert client.get("/repos/r1/film").json() == {}
+    film_service._films["r1"] = {"files": [{"p": "a.py", "n": 1, "L": [[0, 5]]}]}
+    assert client.get("/repos/r1/film").json() == {"files": [{"p": "a.py", "n": 1, "L": [[0, 5]]}]}
+
+
+def test_film_endpoint_checks_login_and_owner(client, monkeypatch):
+    from app.services import film_service
+
+    monkeypatch.setattr(film_service, "_films", {"r2": {"files": []}})
+    assert client.get("/repos/r2/film").status_code == 403
+    assert client.get("/repos/nope/film").status_code == 404
+    app.dependency_overrides.pop(get_current_user)
+    assert client.get("/repos/r1/film").status_code == 401
+
+
 def test_last_chat_title(client):
     with db.SessionLocal() as session:
         _repo(session, "r3", day=2)

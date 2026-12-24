@@ -11,6 +11,9 @@ Steps (in order):
 Each event is a plain dict:
   {"step": "clone", "state": "start" | "done" | "error", "msg": "..."}
 
+An event may also carry "sample": real data from the repo for the animations
+(see ingestion/samples.py). The other fields stay the same.
+
 The queue is created on first use and cleaned up when the repo reaches a
 terminal state (ready | failed).
 """
@@ -23,9 +26,11 @@ import queue
 _queues: dict[str, queue.Queue] = {}
 
 
-def emit(repo_id: str, step: str, state: str, msg: str = "") -> None:
+def emit(repo_id: str, step: str, state: str, msg: str = "", sample: dict | None = None) -> None:
     """Emit a progress event from the ingestion thread."""
     event = {"step": step, "state": state, "msg": msg}
+    if sample:
+        event["sample"] = sample
     _queues.setdefault(repo_id, queue.Queue()).put_nowait(event)
 
 

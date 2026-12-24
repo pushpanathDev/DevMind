@@ -36,6 +36,11 @@ class FileOut(BaseModel):
     symbol_count: int
 
 
+class MainPartOut(BaseModel):
+    file:   str
+    symbol: str
+
+
 # ─── User and query ──────────────────────────────────────────────────────────
 
 class UserOut(BaseModel):

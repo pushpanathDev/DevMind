@@ -1,0 +1,94 @@
+"""The film of the repos being indexed, kept in memory only: at most 5 repos, the oldest out first.
+
+run_ingestion adds one part per step. A step that raises is logged and skipped, so the
+film never fails an indexing run.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from ..ingestion import film, walker
+
+logger = logging.getLogger("devmind.film")
+
+MAX_FILMS = 5
+
+# repo id -> {files, pieces, net, edges, chain, near}, whatever is known so far
+_films: dict[str, dict] = {}
+# repo id -> {members, vectors}: what the later steps of one run need, dropped when it ends
+_work: dict[str, dict] = {}
+
+
+def _files(entry: dict, work: dict, source_files) -> None:
+    rows = []
+    for sf in source_files:
+        rows.append(film.file_row(sf.rel_path, walker.read_text(sf.abs_path) or ""))
+    entry["files"] = film.limit_lines(rows)
+
+
+def _pieces(entry: dict, work: dict, chunks) -> None:
+    paths = []
+    for f in entry["files"]:
+        paths.append(f["p"])
+    pieces, work["members"] = film.film_pieces(chunks, paths)
+    entry["pieces"] = pieces
+
+
+def _space(entry: dict, work: dict, embeddings) -> None:
+    vectors = film.piece_vectors(work["members"], embeddings)
+    work["vectors"] = vectors
+    if len(vectors) < film.MIN_PIECES:
+        return
+    v, g, o, net = film.film_space(vectors)
+    pieces = []
+    for i, piece in enumerate(entry["pieces"]):
+        pieces.append(dict(piece, v=v[i], g=g[i], o=o[i]))
+    entry["net"] = net
+    entry["pieces"] = pieces
+
+
+def _calls(entry: dict, work: dict, edges) -> None:
+    pieces = entry["pieces"]
+    found = film.film_edges(edges, pieces, entry["files"])
+    entry["edges"] = found
+    chain = film.film_chain(pieces, entry["files"], found)
+    if chain:
+        entry["chain"] = chain
+    if "net" in entry and "vectors" in work:
+        near = film.film_near(pieces, entry["files"], found, work["vectors"])
+        if near:
+            entry["near"] = near
+
+
+_STEPS = {"files": _files, "pieces": _pieces, "space": _space, "calls": _calls}
+
+
+def add(repo_id: str, step: str, *args) -> None:
+    """Run one film step ("files", "pieces", "space" or "calls") and keep what it finds."""
+    try:
+        entry = _films.get(repo_id)
+        if entry is None:
+            entry = _films[repo_id] = {}
+            while len(_films) > MAX_FILMS:
+                oldest = next(iter(_films))
+                _films.pop(oldest)
+                _work.pop(oldest, None)
+        _STEPS[step](entry, _work.setdefault(repo_id, {}), *args)
+    except Exception:  # noqa: BLE001
+        logger.exception("Film step %s failed for repo %s", step, repo_id)
+
+
+def get(repo_id: str) -> dict:
+    """What is known so far; {} when there is nothing."""
+    return dict(_films.get(repo_id, {}))
+
+
+def finish(repo_id: str) -> None:
+    """The run is over: the film stays, what only its steps needed goes."""
+    _work.pop(repo_id, None)
+
+
+def forget(repo_id: str) -> None:
+    _films.pop(repo_id, None)
+    _work.pop(repo_id, None)

@@ -148,8 +148,10 @@ def _get_model():
     return model, f"api:{settings.embedding_model}"
 
 
-def embed_texts(texts: list[str]) -> list[list[float]]:
+def embed_texts(texts: list[str], on_batch=None) -> list[list[float]]:
     """Embed a list of code/document strings, one vector per text.
+
+    on_batch(done, total) is called after each batch with the number of texts embedded so far.
 
     Raises UserFacingError when a batch still fails after its retries, so a
     repo is never indexed with chunks missing.
@@ -183,6 +185,8 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
                 "(the embedding service is rate-limited or not responding). "
                 "Wait a minute and re-index."
             ) from exc
+        if on_batch is not None:
+            on_batch(len(vectors), total)
     return vectors
 
 

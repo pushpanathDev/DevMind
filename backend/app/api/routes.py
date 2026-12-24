@@ -31,6 +31,7 @@ from ..schemas import (
     ConvMessageOut,
     FileOut,
     IngestRequest,
+    MainPartOut,
     QueryRequest,
     RepoOut,
     UserOut,
@@ -39,6 +40,8 @@ from ..security import UnsafeUrlError
 from ..user_errors import friendly_error
 from ..services import (
     conversation_service,
+    film_service,
+    graph_service,
     ingestion_service,
     query_service,
 )
@@ -167,6 +170,18 @@ def get_repo(repo_id: str, current_user: User = Depends(get_current_user)) -> Re
 def list_repo_files(repo_id: str, current_user: User = Depends(get_current_user)) -> list[dict]:
     _get_repo_or_404(repo_id, current_user.id)
     return chunk_store.list_files(repo_id)
+
+
+@router.get("/repos/{repo_id}/film", tags=["repos"])
+def get_repo_film(repo_id: str, current_user: User = Depends(get_current_user)) -> dict:
+    _get_repo_or_404(repo_id, current_user.id)
+    return film_service.get(repo_id)
+
+
+@router.get("/repos/{repo_id}/main-parts", response_model=list[MainPartOut], tags=["repos"])
+def list_main_parts(repo_id: str, current_user: User = Depends(get_current_user)) -> list[dict]:
+    _get_repo_or_404(repo_id, current_user.id)
+    return graph_service.main_parts(repo_id)
 
 
 @router.delete("/repos/{repo_id}", status_code=204, tags=["repos"])

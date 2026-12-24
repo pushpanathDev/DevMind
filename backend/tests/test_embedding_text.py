@@ -10,7 +10,7 @@ import pytest
 
 import app.db as db
 from app.domain import Chunk
-from app.services import ingestion_service
+from app.services import film_service, ingestion_service
 from app.user_errors import UserFacingError
 
 
@@ -30,6 +30,8 @@ def test_both_ingestion_paths_embed_with_the_helper():
 def test_too_many_chunks_fails_before_embedding(monkeypatch):
     svc = ingestion_service
     statuses, embedded = [], []
+    chunk = Chunk(id="1", repo_id="r1", file_path="a.py", start_line=1, end_line=2, language="python",
+                  symbol="f", kind="function", code="def f(): ...")
 
     class FakeSession:
         def __enter__(self):
@@ -49,9 +51,9 @@ def test_too_many_chunks_fails_before_embedding(monkeypatch):
     monkeypatch.setattr(svc.cloner, "clone_repo", lambda url, path: None)
     monkeypatch.setattr(svc.cloner, "cleanup_repo", lambda path: None)
     monkeypatch.setattr(svc.walker, "discover_source_files", lambda path: [])
-    monkeypatch.setattr(svc.chunker, "chunk_repo", lambda files, repo_id: ["c"] * 4)
-    monkeypatch.setattr(svc.embedder, "embed_texts", lambda texts: embedded.append(texts))
-    monkeypatch.setattr(svc.prog, "emit", lambda *a: None)
+    monkeypatch.setattr(svc.chunker, "chunk_repo", lambda files, repo_id: [chunk] * 4)
+    monkeypatch.setattr(svc.embedder, "embed_texts", lambda texts, on_batch=None: embedded.append(texts))
+    monkeypatch.setattr(svc.prog, "emit", lambda *a, **k: None)
     monkeypatch.setattr(svc.prog, "cleanup", lambda repo_id: None)
     monkeypatch.setattr(svc.get_settings(), "max_chunks", 3)
 
@@ -79,7 +81,7 @@ def repo_dir(memory_db, monkeypatch, tmp_path):
     monkeypatch.setattr(svc.cloner, "clone_repo", lambda url, path: None)
     monkeypatch.setattr(svc.cloner, "cleanup_repo", lambda path: None)
     monkeypatch.setattr(svc, "_head_sha", lambda path: "sha")
-    monkeypatch.setattr(svc.embedder, "embed_texts", lambda texts: [[1.0] * db.EMBEDDING_DIM] * len(texts))
+    monkeypatch.setattr(svc.embedder, "embed_texts", lambda texts, on_batch=None: [[1.0] * db.EMBEDDING_DIM] * len(texts))
     with db.SessionLocal() as session:
         session.add(db.Repo(id="r1", user_id="u1", git_url="https://github.com/a/b", name="b"))
         session.commit()
@@ -101,7 +103,7 @@ def _index():
         return repo.status, repo.error, (repo.file_count, repo.chunk_count, repo.edge_count), symbols, edges
 
 
-def _fail(*args):
+def _fail(*args, **kwargs):
     raise UserFacingError("Embedding failed.")
 
 
@@ -113,6 +115,32 @@ def test_reindex_replaces_the_old_index(repo_dir):
     assert (repo["status"], repo["file_count"], repo["chunk_count"], repo["edge_count"]) == ("pending", 2, 3, 1)
     ingestion_service.run_ingestion("r1")
     assert _index() == ("ready", "", (1, 2, 1), ["four", "two"], [("two", "four")])
+
+
+def test_the_film_is_kept_when_the_repo_is_ready(repo_dir):
+    film = film_service.get("r1")
+    assert [f["p"] for f in film["files"]] == ["a.py", "b.py"]
+    assert [p["n"] for p in film["pieces"]] == ["one", "two", "three"]
+    assert film["edges"] == [[0, 1, 1]]
+    assert film_service._work == {}
+
+
+def test_a_new_run_drops_the_old_film_and_a_failing_film_step_does_not_fail_it(repo_dir, monkeypatch):
+    film_service._films["r1"]["old"] = True
+
+    def broken(*args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ingestion_service.film_service.film, "film_pieces", broken)
+    ingestion_service.run_ingestion("r1")
+    assert _index()[:2] == ("ready", "")
+    film = film_service.get("r1")
+    assert "old" not in film and "pieces" not in film and "files" in film
+
+
+def test_deleting_a_repo_drops_its_film(repo_dir):
+    assert ingestion_service.delete_repo("r1")
+    assert film_service.get("r1") == {}
 
 
 @pytest.mark.parametrize("module,name", [("embedder", "embed_texts"), ("call_graph", "persist_edges")])
@@ -128,7 +156,7 @@ def test_a_failed_reindex_keeps_the_old_index(repo_dir, monkeypatch, module, nam
 def test_a_too_large_reindex_keeps_the_old_index(repo_dir, monkeypatch):
     before = _index()
     monkeypatch.setattr(ingestion_service.get_settings(), "max_chunks", 2)
-    monkeypatch.setattr(ingestion_service.embedder, "embed_texts", lambda texts: pytest.fail("embedded"))
+    monkeypatch.setattr(ingestion_service.embedder, "embed_texts", lambda texts, on_batch=None: pytest.fail("embedded"))
     ingestion_service.run_ingestion("r1")
     error = KEPT + "Repo is too large for this deployment: 3 chunks, limit 2."
     assert _index() == ("ready", error) + before[2:]
