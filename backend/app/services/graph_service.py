@@ -1,4 +1,4 @@
-"""Callee lookup over the call_edges table, used by flow expansion in query_service."""
+"""Lookups over the call_edges table: callers and callees of a symbol, and all calls of a repo."""
 
 from __future__ import annotations
 
@@ -75,3 +75,14 @@ def callees(repo_id: str, symbol: str, files: set[str] | None = None) -> list[di
 def callers(repo_id: str, symbol: str, files: set[str] | None = None) -> list[dict]:
     """Edges that call `symbol` (who calls X). Accepts 'Class.method' or 'method'."""
     return _edges(repo_id, "callee_sym", symbol, files if files is not None else _files_for(repo_id, symbol))
+
+
+def all_calls(repo_id: str) -> list[tuple]:
+    """(caller_file, caller_sym, callee_file, callee_sym, line) of every call whose target file is known."""
+    with SessionLocal() as session:
+        return (
+            session.query(CallEdge.caller_file, CallEdge.caller_sym, CallEdge.callee_file,
+                          CallEdge.callee_sym, CallEdge.line)
+            .filter(CallEdge.repo_id == repo_id, CallEdge.edge_type == "call", CallEdge.callee_file.isnot(None))
+            .all()
+        )

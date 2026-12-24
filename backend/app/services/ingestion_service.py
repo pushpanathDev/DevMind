@@ -1,4 +1,4 @@
-"""Orchestrates ingestion: clone -> walk -> chunk -> embed/index -> persist.
+"""Orchestrates ingestion: clone -> walk -> chunk -> embed -> replace the old index.
 
 Routes stay thin; all the multi-step orchestration lives here. Status and
 counts are written back to the database so the API can report progress.
@@ -11,11 +11,14 @@ import subprocess
 import time
 from pathlib import Path
 
+from sqlalchemy import select
+
 from ..config import get_settings
-from ..db import Repo, SessionLocal, new_id
+from ..db import ChunkRow, Repo, SessionLocal, new_id
 from ..ingestion import call_graph, chunker, cloner, deduplicator, progress as prog, repo_map as rmap, walker
 from ..retrieval import chunk_store, embedder
 from ..security import repo_name_from_url, validate_git_url
+from ..user_errors import UserFacingError
 
 logger = logging.getLogger("devmind.ingestion")
 
@@ -42,15 +45,13 @@ def delete_repo(repo_id: str) -> bool:
 
 
 def reindex_repo(repo_id: str) -> dict:
-    """Reset a repo to pending; the caller then runs run_ingestion (a fresh clone)."""
+    """Set a repo to pending; the caller then runs run_ingestion. The old counts stay until it succeeds."""
     with SessionLocal() as session:
         repo = session.get(Repo, repo_id)
         if repo is None:
             raise KeyError(repo_id)
         repo.status = "pending"
         repo.error = ""
-        repo.chunk_count = 0
-        repo.file_count = 0
         session.commit()
         return repo.to_dict()
 
@@ -89,7 +90,11 @@ def _head_sha(repo_dir: Path) -> str | None:
 
 
 def run_ingestion(repo_id: str) -> None:
-    """Full pipeline for an existing repo row. Safe to run in a background task."""
+    """Full pipeline for an existing repo row. Safe to run in a background task.
+
+    The old index is replaced only at the end, in one transaction, so a failed
+    re-index leaves it as it was.
+    """
     settings = get_settings()
     with SessionLocal() as session:
         repo = session.get(Repo, repo_id)
@@ -97,12 +102,13 @@ def run_ingestion(repo_id: str) -> None:
             logger.warning("run_ingestion: repo %s not found", repo_id)
             return
         git_url = repo.git_url
+        has_index = session.scalar(select(ChunkRow.id).where(ChunkRow.repo_id == repo_id).limit(1)) is not None
 
     _set_status(repo_id, status="indexing", error="")
     repo_dir = settings.repos_dir / repo_id
 
-    # Chunks from an earlier or interrupted run would collide: start clean.
-    chunk_store.delete_chunks(repo_id)
+    # Only the cached copy, to free memory: the stored chunks stay.
+    chunk_store.forget(repo_id)
 
     try:
         prog.emit(repo_id, "clone", "start")
@@ -118,11 +124,11 @@ def run_ingestion(repo_id: str) -> None:
         prog.emit(repo_id, "chunk", "done", f"{len(chunks)} chunks")
 
         if len(chunks) > settings.max_chunks:
-            error = (f"Repo is too large for this deployment: {len(chunks)} chunks, "
-                     f"limit {settings.max_chunks}.")
-            prog.emit(repo_id, "error", "error", error)
-            _set_status(repo_id, status="failed", error=error)
-            return
+            raise UserFacingError(f"Repo is too large for this deployment: {len(chunks)} chunks, "
+                                  f"limit {settings.max_chunks}.")
+
+        if not chunks and has_index:
+            raise UserFacingError("No supported source files / chunks found")
 
         if not chunks:
             _set_status(
@@ -149,27 +155,37 @@ def run_ingestion(repo_id: str) -> None:
         chunks, embeddings = deduplicator.deduplicate(chunks, embeddings)
 
         prog.emit(repo_id, "index", "start")
-        chunk_store.add_chunks(repo_id, chunks, embeddings)
         edges = call_graph.extract_edges(source_files, chunks, repo_id)
-        edge_count = call_graph.persist_edges(repo_id, edges)
-        prog.emit(repo_id, "index", "done", f"{edge_count} call edges")
-
-        _set_status(
-            repo_id,
-            status="ready",
-            file_count=len(source_files),
-            chunk_count=len(chunks),
-            edge_count=edge_count,
-            last_commit_sha=_head_sha(repo_dir),
-            repo_map=repo_map_text,
-            error="",
-        )
+        commit_sha = _head_sha(repo_dir)
+        with SessionLocal() as session:
+            repo = session.get(Repo, repo_id)
+            if repo is None:
+                logger.warning("run_ingestion: repo %s was deleted while indexing", repo_id)
+                return
+            chunk_store.replace_chunks(session, repo_id, chunks, embeddings)
+            call_graph.persist_edges(session, repo_id, edges)
+            repo.status = "ready"
+            repo.file_count = len(source_files)
+            repo.chunk_count = len(chunks)
+            repo.edge_count = len(edges)
+            repo.last_commit_sha = commit_sha
+            repo.repo_map = repo_map_text
+            repo.error = ""
+            # Before the commit: the status stream ends as soon as it sees "ready".
+            prog.emit(repo_id, "index", "done", f"{len(edges)} call edges")
+            session.commit()
+        chunk_store.forget(repo_id)
         logger.info("Ingested repo %s: %d files, %d chunks, %d call edges",
-                    repo_id, len(source_files), len(chunks), edge_count)
+                    repo_id, len(source_files), len(chunks), len(edges))
     except Exception as exc:  # noqa: BLE001
         logger.exception("Ingestion failed for %s", repo_id)
         prog.emit(repo_id, "error", "error", str(exc)[:200])
-        _set_status(repo_id, status="failed", error=str(exc)[:500])
+        reason = str(exc)[:500]
+        if has_index:
+            _set_status(repo_id, status="ready",
+                        error=f"Re-indexing failed, so the previous index is still in use. Reason: {reason}")
+        else:
+            _set_status(repo_id, status="failed", error=reason)
     finally:
         prog.cleanup(repo_id)
         if settings.delete_repo_after_index:

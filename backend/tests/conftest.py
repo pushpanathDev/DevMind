@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 import app.db as db
 
@@ -26,8 +26,17 @@ def block_database(request, monkeypatch):
 
 
 @pytest.fixture
+def memory_db():
+    """The app on an empty in-memory database."""
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    db.Base.metadata.create_all(engine)
+    db.SessionLocal.configure(bind=engine)
+    yield
+    db.SessionLocal.configure(bind=db._engine)
+    engine.dispose()
 
 
+@pytest.fixture
 def schema():
     # Own engine without the app's retry listener: one connect attempt.
     admin = create_engine(db._database_url, poolclass=NullPool, connect_args=db._connect_args_for(db._database_url))

@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 import re
 
+from ..retrieval.chunk_cut import number_lines
+
 logger = logging.getLogger("devmind.llm.citations")
 
 Source = tuple[str, int, int]
@@ -219,6 +221,52 @@ def _fit_range(shown: list[tuple[int, int]], first: int, last: int) -> tuple[int
     if best:
         return best
     return min(shown, key=lambda r: max(r[0] - last, first - r[1]))
+
+
+def _head_end(part) -> int:
+    """The last line of the signature and docstring of a code part; its first line if they are not shown."""
+    lines = number_lines(part.code, part.start_line, part.end_line)
+    depth = 0
+    i = 0
+    while i < len(lines):
+        number, text = lines[i]
+        if number is None:
+            return part.start_line
+        depth += text.count("(") + text.count("[") - text.count(")") - text.count("]")
+        i += 1
+        if depth <= 0 and text.rstrip().endswith((":", "{")):
+            break
+    if i >= len(lines) or lines[i][0] is None:
+        return lines[i - 1][0]
+    opener = lines[i][1].strip()[:3]
+    if opener not in ('"""', "'''") and not opener.startswith("/**"):
+        return lines[i - 1][0]
+    closer = "*/" if opener.startswith("/**") else opener
+    if closer in lines[i][1].strip()[3:]:
+        return lines[i][0]
+    for j in range(i + 1, len(lines)):
+        if lines[j][0] is None:
+            break
+        if closer in lines[j][1]:
+            return lines[j][0]
+    return lines[i - 1][0]
+
+
+def widen_part_citations(text: str, parts: list) -> str:
+    """A citation inside the signature or docstring of a main code part gets the whole function."""
+    heads = []
+    for part in parts:
+        heads.append((part, _head_end(part)))
+
+    def widen(m: re.Match) -> str:
+        first = int(m.group(2))
+        last = max(first, int(m.group(3) or first))
+        for part, head_end in heads:
+            if m.group(1) == part.file_path and part.start_line <= first and last <= head_end:
+                return f"{part.file_path}:{part.start_line}-{part.end_line}"
+        return m.group(0)
+
+    return _change_prose(text, lambda line: _RANGE_RE.sub(widen, line))
 
 
 def fit_citations(text: str, sources: list[list[Source]]) -> str:

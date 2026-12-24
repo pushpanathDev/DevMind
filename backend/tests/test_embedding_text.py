@@ -6,8 +6,12 @@ method it belongs to in its code alone. BM25 already indexes path + symbol.
 
 import inspect
 
+import pytest
+
+import app.db as db
 from app.domain import Chunk
 from app.services import ingestion_service
+from app.user_errors import UserFacingError
 
 
 def test_embedding_text_has_path_symbol_and_code():
@@ -37,9 +41,11 @@ def test_too_many_chunks_fails_before_embedding(monkeypatch):
         def get(self, model, repo_id):
             return type("R", (), {"git_url": "https://github.com/a/b"})()
 
+        def scalar(self, stmt):
+            return None
+
     monkeypatch.setattr(svc, "SessionLocal", FakeSession)
     monkeypatch.setattr(svc, "_set_status", lambda repo_id, **f: statuses.append(f))
-    monkeypatch.setattr(svc.chunk_store, "delete_chunks", lambda repo_id: None)
     monkeypatch.setattr(svc.cloner, "clone_repo", lambda url, path: None)
     monkeypatch.setattr(svc.cloner, "cleanup_repo", lambda path: None)
     monkeypatch.setattr(svc.walker, "discover_source_files", lambda path: [])
@@ -54,3 +60,92 @@ def test_too_many_chunks_fails_before_embedding(monkeypatch):
     assert embedded == []
     assert statuses[-1] == {"status": "failed",
                             "error": "Repo is too large for this deployment: 4 chunks, limit 3."}
+
+
+# ─── Re-indexing on the in-memory database ─────────────────────────────────────
+
+KEPT = "Re-indexing failed, so the previous index is still in use. Reason: "
+
+
+@pytest.fixture
+def repo_dir(memory_db, monkeypatch, tmp_path):
+    """Repo r1, indexed once from two files. No clone and no embedding call."""
+    svc = ingestion_service
+    source = tmp_path / "repos" / "r1"
+    source.mkdir(parents=True)
+    (source / "a.py").write_text("def one():\n    return two()\n\n\ndef two():\n    return 2\n")
+    (source / "b.py").write_text("def three():\n    return 3\n")
+    monkeypatch.setattr(svc.get_settings(), "data_dir", tmp_path)
+    monkeypatch.setattr(svc.cloner, "clone_repo", lambda url, path: None)
+    monkeypatch.setattr(svc.cloner, "cleanup_repo", lambda path: None)
+    monkeypatch.setattr(svc, "_head_sha", lambda path: "sha")
+    monkeypatch.setattr(svc.embedder, "embed_texts", lambda texts: [[1.0] * db.EMBEDDING_DIM] * len(texts))
+    with db.SessionLocal() as session:
+        session.add(db.Repo(id="r1", user_id="u1", git_url="https://github.com/a/b", name="b"))
+        session.commit()
+    svc.run_ingestion("r1")
+    assert _index()[:2] == ("ready", "")
+    return source
+
+
+def _index():
+    """Status, error, counts, chunk symbols and call edges of r1."""
+    with db.SessionLocal() as session:
+        repo = session.get(db.Repo, "r1")
+        symbols = []
+        for row in session.query(db.ChunkRow).order_by(db.ChunkRow.symbol):
+            symbols.append(row.symbol)
+        edges = []
+        for row in session.query(db.CallEdge):
+            edges.append((row.caller_sym, row.callee_sym))
+        return repo.status, repo.error, (repo.file_count, repo.chunk_count, repo.edge_count), symbols, edges
+
+
+def _fail(*args):
+    raise UserFacingError("Embedding failed.")
+
+
+def test_reindex_replaces_the_old_index(repo_dir):
+    assert _index() == ("ready", "", (2, 3, 1), ["one", "three", "two"], [("one", "two")])
+    (repo_dir / "b.py").unlink()
+    (repo_dir / "a.py").write_text("def two():\n    return four()\n\n\ndef four():\n    return 4\n")
+    repo = ingestion_service.reindex_repo("r1")
+    assert (repo["status"], repo["file_count"], repo["chunk_count"], repo["edge_count"]) == ("pending", 2, 3, 1)
+    ingestion_service.run_ingestion("r1")
+    assert _index() == ("ready", "", (1, 2, 1), ["four", "two"], [("two", "four")])
+
+
+@pytest.mark.parametrize("module,name", [("embedder", "embed_texts"), ("call_graph", "persist_edges")])
+def test_a_failed_reindex_keeps_the_old_index(repo_dir, monkeypatch, module, name):
+    before = _index()
+    (repo_dir / "a.py").write_text("def new():\n    return 1\n")
+    monkeypatch.setattr(getattr(ingestion_service, module), name, _fail)
+    ingestion_service.reindex_repo("r1")
+    ingestion_service.run_ingestion("r1")
+    assert _index() == ("ready", KEPT + "Embedding failed.") + before[2:]
+
+
+def test_a_too_large_reindex_keeps_the_old_index(repo_dir, monkeypatch):
+    before = _index()
+    monkeypatch.setattr(ingestion_service.get_settings(), "max_chunks", 2)
+    monkeypatch.setattr(ingestion_service.embedder, "embed_texts", lambda texts: pytest.fail("embedded"))
+    ingestion_service.run_ingestion("r1")
+    error = KEPT + "Repo is too large for this deployment: 3 chunks, limit 2."
+    assert _index() == ("ready", error) + before[2:]
+
+
+def test_a_reindex_that_finds_no_files_keeps_the_old_index(repo_dir):
+    before = _index()
+    (repo_dir / "a.py").unlink()
+    (repo_dir / "b.py").unlink()
+    ingestion_service.run_ingestion("r1")
+    assert _index() == ("ready", KEPT + "No supported source files / chunks found") + before[2:]
+
+
+def test_a_failed_first_index_is_failed(repo_dir, monkeypatch):
+    with db.SessionLocal() as session:
+        session.query(db.ChunkRow).delete()
+        session.commit()
+    monkeypatch.setattr(ingestion_service.embedder, "embed_texts", _fail)
+    ingestion_service.run_ingestion("r1")
+    assert _index()[:2] == ("failed", "Embedding failed.")

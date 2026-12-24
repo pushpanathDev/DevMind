@@ -9,7 +9,7 @@ from app.domain import RetrievedChunk
 from app.llm import context, groq_client
 import pytest
 
-from app.llm.citations import fit_citations, fix_citations, remove_br
+from app.llm.citations import fit_citations, fix_citations, remove_br, widen_part_citations
 from app.retrieval import chunk_store
 from app.services import query_service
 
@@ -229,3 +229,29 @@ def test_br_is_removed_outside_code():
     assert remove_br("use `<br>` here<br>now") == "use `<br>` here\nnow"
     block = "```html\n<p>a<br>b</p>\n| a<br>b |\n```"
     assert remove_br(block + "\nx<br>y") == block + "\nx\ny"
+
+
+# ── Overview: a citation inside the signature or docstring becomes the whole function ──
+
+PART_CODE = ('def run(a,\n'
+             '        b):\n'
+             '    """Run it.\n'
+             '\n'
+             '    More text.\n'
+             '    """\n'
+             '    step()\n'
+             '    return a')
+PART = RetrievedChunk(id="p", file_path="src/run.py", start_line=10, end_line=17, language="python",
+                      symbol="run", kind="function", code=PART_CODE, sources=["overview"], chunk_type="code")
+
+
+@pytest.mark.parametrize("cited, widened", [
+    ("src/run.py:10-11", "src/run.py:10-17"),     # signature
+    ("src/run.py:12-15", "src/run.py:10-17"),     # docstring
+    ("src/run.py:10-15", "src/run.py:10-17"),     # both
+    ("src/run.py:16-16", "src/run.py:16-16"),     # body
+    ("src/run.py:15-16", "src/run.py:15-16"),     # docstring end and body
+    ("src/other.py:10-11", "src/other.py:10-11"),  # not a main part
+])
+def test_overview_citation_in_the_head_of_a_main_part(cited, widened):
+    assert widen_part_citations(f"See [{cited}].", [PART]) == f"See [{widened}]."

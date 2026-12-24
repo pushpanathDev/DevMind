@@ -218,8 +218,10 @@ async def astream_answer(
     conversation_history: list[dict] | None = None,
     repo_map: str | None = None,
     focus: list[str] | None = None,
+    flow: list[dict] | None = None,
 ) -> AsyncIterator[str]:
-    """Yield answer tokens. Chunks that are cut keep the lines around the names in focus. Moves to the next key on a 429 only before the first
+    """Yield answer tokens. Chunks that are cut keep the lines around the names in focus; flow is the
+    calls between the main parts of an overview. Moves to the next key on a 429 only before the first
     token; raises PoolExhaustedError when all keys are limited."""
     settings = get_settings()
     if not settings.groq_key_list:
@@ -231,7 +233,7 @@ async def astream_answer(
 
     messages, max_tokens = _build_messages(
         question, contexts, synthesis_mode, settings,
-        conversation_history, deep_mode=deep_mode, repo_map=repo_map, focus=focus,
+        conversation_history, deep_mode=deep_mode, repo_map=repo_map, focus=focus, flow=flow,
     )
     model = settings.groq_model
     pool = get_pool()

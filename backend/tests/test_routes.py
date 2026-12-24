@@ -1,11 +1,20 @@
 """The endpoints the frontend uses must exist, and the login redirect keeps the token in the fragment."""
 
+from datetime import datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.db as db
 from app.api.routes import router
+from app.auth import get_current_user
+from app.main import _cleanup_stale_indexing, app
+from app.retrieval import chunk_store
 
 USED_BY_FRONTEND = {
     ("GET", "/auth/github"), ("GET", "/auth/me"), ("POST", "/repos"), ("GET", "/repos"),
     ("GET", "/repos/{repo_id}"), ("DELETE", "/repos/{repo_id}"), ("POST", "/repos/{repo_id}/reindex"),
-    ("GET", "/repos/{repo_id}/stream"), ("POST", "/repos/{repo_id}/query/stream"),
+    ("GET", "/repos/{repo_id}/stream"), ("GET", "/repos/{repo_id}/files"), ("POST", "/repos/{repo_id}/query/stream"),
     ("POST", "/repos/{repo_id}/conversations"),
     ("GET", "/repos/{repo_id}/conversations"), ("GET", "/repos/{repo_id}/conversations/{conv_id}"),
     ("PATCH", "/repos/{repo_id}/conversations/{conv_id}/title"),
@@ -32,3 +41,96 @@ def test_login_redirect_puts_the_token_in_the_fragment(monkeypatch):
     location = routes.github_callback("code").headers["location"]
     assert "/auth/callback#token=jwt123" in location
     assert "?token=" not in location
+
+
+# ─── Repos on the in-memory database ───────────────────────────────────────────
+
+def _repo(session, repo_id, user_id="u1", status="ready", day=1):
+    session.add(db.Repo(id=repo_id, user_id=user_id, git_url="https://github.com/a/b", name="b", status=status,
+                        created_at=datetime(2026, 1, day)))
+
+
+def _chunk(session, number, path, symbol, kind, language="python", repo_id="r1"):
+    session.add(db.ChunkRow(repo_id=repo_id, id=str(number), file_path=path, start_line=number, end_line=number,
+                            language=language, symbol=symbol, kind=kind, chunk_type="code", code="x",
+                            embedding=[0.0] * db.EMBEDDING_DIM))
+
+
+@pytest.fixture
+def client(memory_db, monkeypatch):
+    """Logged in as u1, who owns r1. r2 belongs to u2."""
+    with db.SessionLocal() as session:
+        for name in ("u1", "u2"):
+            session.add(db.User(id=name, github_id=name, email=name + "@example.com", name=name))
+        _repo(session, "r1")
+        _repo(session, "r2", user_id="u2")
+        session.commit()
+        user = session.get(db.User, "u1")
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: user)
+    return TestClient(app)
+
+
+def test_files_endpoint(client):
+    with db.SessionLocal() as session:
+        _chunk(session, 1, "src/b.py", "<module>:1-5", "block")
+        _chunk(session, 2, "src/b.py", "helper", "function")
+        _chunk(session, 3, "src/b.py", "long_one:10-60", "block")
+        _chunk(session, 4, "src/b.py", "long_one:50-90", "block")
+        _chunk(session, 5, "src/b.py", "long_one.inner", "function")
+        _chunk(session, 6, "src/b.py", "Box", "class")
+        _chunk(session, 7, "src/b.py", "Box.put", "function")
+        _chunk(session, 8, "src/b.py", "Box:100-120", "block")
+        _chunk(session, 9, "src/b.py", "last", "function")
+        _chunk(session, 10, "README.md", "Install", "section", language="markdown")
+        _chunk(session, 11, "README.md", "Usage:11-90", "block", language="markdown")
+        _chunk(session, 12, "a.txt", "L1-60", "block", language="text")
+        _chunk(session, 13, "script.py", "L1-60", "block")
+        _chunk(session, 14, "other.py", "secret", "function", repo_id="r2")
+        session.commit()
+    assert client.get("/repos/r1/files").json() == [
+        {"path": "README.md", "symbols": [], "symbol_count": 0},
+        {"path": "a.txt", "symbols": [], "symbol_count": 0},
+        {"path": "script.py", "symbols": [], "symbol_count": 0},
+        {"path": "src/b.py", "symbols": ["Box", "helper", "long_one"], "symbol_count": 4},
+    ]
+    assert "r1" not in chunk_store._records
+
+
+def test_files_endpoint_checks_login_and_owner(client):
+    assert client.get("/repos/r2/files").status_code == 403
+    assert client.get("/repos/nope/files").status_code == 404
+    app.dependency_overrides.pop(get_current_user)
+    assert client.get("/repos/r1/files").status_code == 401
+
+
+def test_last_chat_title(client):
+    with db.SessionLocal() as session:
+        _repo(session, "r3", day=2)
+        _repo(session, "r4", day=3)
+        for repo_id, user_id, title, day in (
+            ("r1", "u1", "newest", 5), ("r1", "u1", "older", 4), ("r1", "u2", "other user", 6), ("r3", "u1", "third", 1),
+        ):
+            session.add(db.Conversation(repo_id=repo_id, user_id=user_id, title=title,
+                                        updated_at=datetime(2026, 2, day)))
+        session.commit()
+    titles = []
+    for repo in client.get("/repos").json():
+        titles.append((repo["id"], repo["last_chat_title"]))
+    assert titles == [("r4", None), ("r3", "third"), ("r1", "newest")]
+
+
+@pytest.mark.parametrize("status", ["pending", "indexing"])
+def test_startup_keeps_a_repo_that_still_has_chunks(client, status):
+    with db.SessionLocal() as session:
+        _repo(session, "old", status=status)
+        _repo(session, "new", status=status)
+        _chunk(session, 1, "a.py", "f", "function", repo_id="old")
+        session.commit()
+    _cleanup_stale_indexing()
+    with db.SessionLocal() as session:
+        old, new = session.get(db.Repo, "old"), session.get(db.Repo, "new")
+    assert old.status == "ready"
+    assert old.error == ("Re-indexing failed, so the previous index is still in use. "
+                         "Reason: Indexing was interrupted by a server restart.")
+    assert new.status == "failed"
+    assert new.error.startswith("Indexing was interrupted by a server restart.")

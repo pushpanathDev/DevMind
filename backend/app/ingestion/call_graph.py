@@ -34,6 +34,8 @@ from .walker import SourceFile, read_text
 
 logger = logging.getLogger("devmind.call_graph")
 
+EDGE_BATCH = 500
+
 # ─── Call-expression node types per language ──────────────────────────────────
 
 _CALL_TYPES: dict[str, set[str]] = {
@@ -465,7 +467,7 @@ def extract_edges(
 
 
 def delete_call_graph(repo_id: str) -> None:
-    """Remove all call edges for a repo (called on repo delete/reindex)."""
+    """Remove all call edges for a repo (called on repo delete)."""
     from ..db import CallEdge, SessionLocal
 
     with SessionLocal() as session:
@@ -473,21 +475,13 @@ def delete_call_graph(repo_id: str) -> None:
         session.commit()
 
 
-def persist_edges(repo_id: str, edges: list[dict]) -> int:
-    """
-    Bulk-insert call edges for a repo into SQLite.
+def persist_edges(session, repo_id: str, edges: list[dict]) -> None:
+    """Swap the call edges of a repo, in batches. The caller commits."""
+    from ..db import CallEdge, new_id
 
-    Deletes any existing edges for the repo first so re-indexing is safe.
-    Returns the number of edges persisted.
-    """
-    from ..db import CallEdge, SessionLocal, new_id
-
-    with SessionLocal() as session:
-        # Clear stale edges from a previous ingestion run.
-        session.query(CallEdge).filter(CallEdge.repo_id == repo_id).delete()
-        session.flush()
-
-        for edge in edges:
+    session.query(CallEdge).filter(CallEdge.repo_id == repo_id).delete()
+    for start in range(0, len(edges), EDGE_BATCH):
+        for edge in edges[start:start + EDGE_BATCH]:
             session.add(
                 CallEdge(
                     id=new_id(),
@@ -500,6 +494,4 @@ def persist_edges(repo_id: str, edges: list[dict]) -> int:
                     edge_type=edge.get("edge_type", "call"),
                 )
             )
-        session.commit()
-
-    return len(edges)
+        session.flush()

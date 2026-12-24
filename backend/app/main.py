@@ -16,7 +16,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from .api.routes import router
 from .config import get_settings
-from .db import Repo, SessionLocal, init_db
+from .db import ChunkRow, Repo, SessionLocal, init_db
 
 
 def _configure_logging() -> None:
@@ -75,11 +75,17 @@ def _cleanup_stale_indexing() -> None:
             select(Repo).where(Repo.status.in_(["indexing", "pending"]))
         ).scalars().all()
         for repo in stale:
-            repo.status = "failed"
-            repo.error = "Indexing was interrupted by a server restart. Please add the repo again."
+            chunk_id = session.scalar(select(ChunkRow.id).where(ChunkRow.repo_id == repo.id).limit(1))
+            if chunk_id is not None:
+                repo.status = "ready"
+                repo.error = ("Re-indexing failed, so the previous index is still in use. "
+                              "Reason: Indexing was interrupted by a server restart.")
+            else:
+                repo.status = "failed"
+                repo.error = "Indexing was interrupted by a server restart. Please add the repo again."
         session.commit()
         if stale:
-            logger.info("Startup: marked %d interrupted repo(s) as failed", len(stale))
+            logger.info("Startup: reset %d interrupted repo(s)", len(stale))
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):

@@ -17,7 +17,8 @@ from ..llm.context import context_sources
 from ..retrieval import embedder, hybrid, query_rewriter
 from ..retrieval.flow import expand_flow_start
 from ..retrieval.pinning import (
-    add_callers, add_used_constants, focus_names, pin_named_symbols, pin_overview_docs,
+    OVERVIEW_CODE_PARTS, add_callers, add_used_constants, call_flow, focus_names, main_code, part_links,
+    pin_named_symbols, pin_overview,
 )
 from ..retrieval.question_kind import (
     is_backend_implementation_question,
@@ -28,7 +29,9 @@ from ..retrieval.question_kind import (
 from ..retrieval.confidence import compute_confidence, confidence_label, says_not_in_sources
 from ..retrieval.stitcher import stitch_context
 from . import symbol_lookup
-from ..llm.citations import fit_citations, fix_citations, flag_unknown_files, remove_br
+from ..llm.citations import (
+    fit_citations, fix_citations, flag_unknown_files, remove_br, widen_part_citations,
+)
 from ..user_errors import friendly_error
 
 logger = logging.getLogger("devmind.query")
@@ -286,12 +289,17 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
     backend_intent = is_backend_implementation_question(question)
 
     overview = is_overview_question(question, repo_name)
+    code = main_code(repo_id) if overview else []
+    # With enough main code there is no room for search hits. A small repo has less: it is searched too.
+    code_is_enough = len(code) == OVERVIEW_CODE_PARTS
     t = time.perf_counter()
     parts = query_rewriter.decompose(question) if (
         not overview and len(question.split()) > _DECOMPOSE_MIN_WORDS
     ) else []
     timings["decompose"] = time.perf_counter() - t
-    if overview:
+    if code_is_enough:
+        chunks = []
+    elif overview:
         logger.debug("Overview question — multi-query expansion")
         chunks = _multi_query_retrieve(
             repo_id, _expand_queries(question), final_k=k, timings=timings,
@@ -309,9 +317,10 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
     t = time.perf_counter()
     chunks = pin_named_symbols(repo_id, question, chunks)
     if overview:
-        chunks = pin_overview_docs(repo_id, chunks)
-    chunks = stitch_context(chunks, repo_id)
-    chunks = add_used_constants(repo_id, chunks)
+        chunks = pin_overview(repo_id, chunks, code)
+    if not code_is_enough:
+        chunks = stitch_context(chunks, repo_id)
+        chunks = add_used_constants(repo_id, chunks)
     if flow_intent:
         chunks = expand_flow_start(repo_id, question, chunks)
     timings["expand"] = time.perf_counter() - t
@@ -480,22 +489,29 @@ def answer_contexts(repo_id: str, question: str, retrieved: list[RetrievedChunk]
     return add_callers(repo_id, question, contexts), is_deep
 
 
-def final_text(answer: str, contexts: list[RetrievedChunk], repo_id: str) -> str:
+def final_text(answer: str, contexts: list[RetrievedChunk], repo_id: str, overview: bool = False) -> str:
     """The finished answer with its citations, file names and line breaks corrected."""
     sources = context_sources(contexts)
     known_files = set()
     for record in symbol_lookup._load_records(repo_id):
         known_files.add(record.get("file_path", ""))
     text = flag_unknown_files(fix_citations(answer, sources), known_files)
-    return remove_br(fit_citations(text, sources))
+    text = fit_citations(text, sources)
+    if overview:
+        parts = []
+        for c in contexts:
+            if "overview" in c.sources and c.chunk_type == "code":
+                parts.append(c)
+        text = widen_part_citations(text, parts)
+    return remove_br(text)
 
 
 def _final_events(answer_text: str, sent_text: str, contexts: list[RetrievedChunk],
-                  repo_id: str, confidence: float | None) -> list[dict]:
+                  repo_id: str, confidence: float | None, overview: bool) -> list[dict]:
     """Return the replace and meta_update events the finished answer needs."""
     # Markers can be split across tokens, so citations are fixed on the full
     # text and sent once as a replacement (the UI and the saved message use it).
-    fixed = final_text(answer_text, contexts, repo_id)
+    fixed = final_text(answer_text, contexts, repo_id, overview)
 
     events = []
     if fixed != sent_text:
@@ -573,7 +589,7 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
             yield event
         return
 
-    # Step 3: the agent follows the code from these chunks. Overviews are answered from docs.
+    # Step 3: the agent follows the code from these chunks. Overviews already have the main code.
     is_overview = is_overview_question(question, _ensure_ready(repo_id))
     is_deep = is_deep_question(question)
     retrieved = list(contexts)
@@ -599,6 +615,13 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
     # only from the attempt that finished.
     sent: list[str] = []     # every token sent to the client
     answer: list[str] = []   # tokens of the attempt that produced the answer
+    focus = focus_names(search_question)
+    flow = []
+    if is_overview:
+        links = await asyncio.to_thread(part_links, repo_id, contexts)
+        for link in links:
+            focus.append(link["text"])
+        flow = call_flow(links)
     t_llm = time.perf_counter()
     for attempt in range(2):
         answer = []
@@ -606,7 +629,7 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
             async for token in groq_client.astream_answer(
                 question, contexts, synthesis_mode=is_overview, deep_mode=is_deep,
                 conversation_history=conversation_history, repo_map=repo_map,
-                focus=focus_names(search_question),
+                focus=focus, flow=flow,
             ):
                 if not sent:
                     timings["llm_first_token"] = time.perf_counter() - t_llm
@@ -637,6 +660,7 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
     _log_timings(timings, t_start)
 
     # Step 6: corrections that need the full answer text, then done.
-    for event in _final_events("".join(answer), "".join(sent), contexts, repo_id, confidence):
+    for event in _final_events("".join(answer), "".join(sent), contexts, repo_id, confidence,
+                               is_overview):
         yield event
     yield {"type": "done"}

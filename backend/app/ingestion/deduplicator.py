@@ -54,7 +54,7 @@ def deduplicate(
 
     Returns:
         (deduplicated_chunks, deduplicated_embeddings) — parallel lists,
-        safe to pass directly to chunk_store.add_chunks().
+        safe to pass directly to chunk_store.replace_chunks().
     """
     vecs = np.array(embeddings, dtype=np.float32)
 

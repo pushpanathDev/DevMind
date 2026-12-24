@@ -8,6 +8,7 @@ import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import RedirectResponse, StreamingResponse
+from sqlalchemy import select
 
 from ..auth import (
     create_jwt,
@@ -19,14 +20,16 @@ from ..auth import (
 )
 from .. import limits
 from ..config import get_settings
-from ..db import Repo, SessionLocal, User
+from ..db import Conversation, Repo, SessionLocal, User
 from ..ingestion import progress as prog
+from ..retrieval import chunk_store
 from ..schemas import (
     ConversationCreate,
     ConversationOut,
     ConversationTitleUpdate,
     ConversationWithMessages,
     ConvMessageOut,
+    FileOut,
     IngestRequest,
     QueryRequest,
     RepoOut,
@@ -140,17 +143,30 @@ def ingest_repo(payload: IngestRequest, background: BackgroundTasks, current_use
 
 @router.get("/repos", response_model=list[RepoOut], tags=["repos"])
 def list_repos(current_user: User = Depends(get_current_user)) -> list[RepoOut]:
+    last_title = (
+        select(Conversation.title)
+        .where(Conversation.repo_id == Repo.id, Conversation.user_id == current_user.id)
+        .order_by(Conversation.updated_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    stmt = select(Repo, last_title).where(Repo.user_id == current_user.id).order_by(Repo.created_at.desc())
     with SessionLocal() as session:
-        repos = session.query(Repo).filter(Repo.user_id == current_user.id).order_by(Repo.created_at.desc()).all()
         out = []
-        for r in repos:
-            out.append(RepoOut(**r.to_dict()))
+        for repo, title in session.execute(stmt):
+            out.append(RepoOut(**repo.to_dict(), last_chat_title=title))
         return out
 
 
 @router.get("/repos/{repo_id}", response_model=RepoOut, tags=["repos"])
 def get_repo(repo_id: str, current_user: User = Depends(get_current_user)) -> RepoOut:
     return RepoOut(**_get_repo_or_404(repo_id, current_user.id).to_dict())
+
+
+@router.get("/repos/{repo_id}/files", response_model=list[FileOut], tags=["repos"])
+def list_repo_files(repo_id: str, current_user: User = Depends(get_current_user)) -> list[dict]:
+    _get_repo_or_404(repo_id, current_user.id)
+    return chunk_store.list_files(repo_id)
 
 
 @router.delete("/repos/{repo_id}", status_code=204, tags=["repos"])

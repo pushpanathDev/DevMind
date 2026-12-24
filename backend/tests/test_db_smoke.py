@@ -45,7 +45,9 @@ def test_chunk_store_on_a_throwaway_schema(schema):
               code="def render_page():\n    return zebra_banner()"),
     ]
     assert chunks[1].chunk_type == "test"
-    chunk_store.add_chunks(repo_id, chunks, [_vector(0), _vector(1), _vector(2)])
+    with db.SessionLocal() as session:
+        chunk_store.replace_chunks(session, repo_id, chunks, [_vector(0), _vector(1), _vector(2)])
+        session.commit()
 
     query = _vector(1)
     query[2] = 0.3

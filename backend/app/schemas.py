@@ -27,6 +27,13 @@ class RepoOut(BaseModel):
     error:           str          = ""
     created_at:      str | None   = None
     updated_at:      str | None   = None
+    last_chat_title: str | None   = None    # filled by GET /repos only
+
+
+class FileOut(BaseModel):
+    path:         str
+    symbols:      list[str]
+    symbol_count: int
 
 
 # ─── User and query ──────────────────────────────────────────────────────────
