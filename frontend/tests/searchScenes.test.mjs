@@ -2,51 +2,74 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { alignCode, chooseScene, SCENE_MS } from "../src/lib/searchScenes.ts";
+import { alignCode, BUSY_MS, chooseScene, SCENE_MS } from "../src/lib/searchScenes.ts";
 
 const LINE = { file: "a.py", line: 1, text: "x" };
+const PIECE = { file: "a.py", start: 1, end: 2, name: "run", line: null, code: [[1, "x"]] };
+const CHUNK = { file: "a.py", start_line: 1, end_line: 2, code: "x", sources: [] };
 
-function step(number, preview = [LINE]) {
-  return { number, action: "search", detail: "x", found: "", seconds: 0, preview };
+function step(number, action = "search", scene = { files: [], pieces: [PIECE] }) {
+  return { number, action, detail: "x", found: "", seconds: 0, preview: [LINE], scene };
 }
 
-function answer(steps, content = "", streaming = true) {
-  return { agent_steps: steps, content, streaming };
+function answer(steps, content = "", streaming = true, contexts = []) {
+  return { agent_steps: steps, content, streaming, contexts };
 }
 
-test("before the first step the waiting picture is shown", () => {
-  assert.deepEqual(chooseScene(answer([]), -1, 0), { step: -1, stage: -1, open: true, wait: null });
+test("Quick: the light waits for the sources, then their files are shown until the text comes", () => {
+  assert.deepEqual(chooseScene(answer([]), -1, 0), { step: -1, picture: "wait", open: true, wait: null, busy: false });
+  const found = chooseScene(answer([], "", true, [CHUNK]), -1, 5000);
+  assert.deepEqual(found, { step: -1, picture: "used", open: true, wait: null, busy: false });
+  assert.equal(chooseScene(answer([], "The", true, [CHUNK]), -1, 0).open, false);
+});
+
+test("slow agent: the first step comes at once, and each step stays until the next one is there", () => {
   assert.equal(chooseScene(answer([step(1)]), -1, 0).wait, 0);
+  const slow = answer([step(1)]);
+  assert.deepEqual(chooseScene(slow, 0, 60_000), { step: 0, picture: "search", open: true, wait: null, busy: false });
+  assert.equal(chooseScene(answer([step(1), step(2)]), 0, 60_000).wait, 0);
+  // The sources arrive after the last step. They do not replace its picture.
+  assert.equal(chooseScene(answer([step(1)], "", true, [CHUNK]), 0, 0).picture, "search");
 });
 
-test("fast steps wait until the scene was shown long enough", () => {
-  const fast = answer([step(1), step(2), step(3)]);
-  assert.deepEqual(chooseScene(fast, 0, 300), { step: 0, stage: 0, open: true, wait: SCENE_MS - 300 });
-  assert.equal(chooseScene(fast, 0, 5000).wait, 0);
-  assert.equal(chooseScene(fast, 1, 0).wait, SCENE_MS);
-  assert.deepEqual(chooseScene(fast, 2, 0), { step: 2, stage: 2, open: true, wait: null });
+test("a step stays 1.9 s when one other waits, and 1.1 s when more wait", () => {
+  const two = answer([step(1), step(2)]);
+  assert.equal(chooseScene(two, 0, 300).wait, SCENE_MS - 300);
+  assert.equal(chooseScene(two, 0, 300).busy, false);
+  const three = answer([step(1), step(2), step(3)]);
+  assert.equal(chooseScene(three, 0, 300).wait, BUSY_MS - 300);
+  assert.equal(chooseScene(three, 0, 300).busy, true);
+  assert.equal(chooseScene(three, 0, 1500).wait, 0);
+  assert.equal(chooseScene(three, 1, 0).wait, SCENE_MS);
+  assert.equal(chooseScene(three, 2, 0).wait, null);
 });
 
-test("a step with an empty preview keeps the last picture", () => {
-  const steps = [step(1), step(2, []), step(3, undefined)];
-  steps[2].preview = undefined;
-  assert.equal(chooseScene(answer(steps), 1, 0).step, 1);
-  assert.equal(chooseScene(answer(steps), 1, 0).stage, 0);
-  assert.equal(chooseScene(answer(steps), 2, 0).stage, 0);
-  assert.equal(chooseScene(answer([step(1, [])]), 0, 0).stage, -1);
+test("each kind of step has its picture", () => {
+  const steps = [
+    step(1, "search"), step(2, "find_symbol"), step(3, "callers_of"), step(4, "callees_of"), step(5, "read_lines"), step(6, "new_tool"),
+  ];
+  const pictures = steps.map((_, index) => chooseScene(answer(steps), index, 0).picture);
+  assert.deepEqual(pictures, ["search", "open", "links", "links", "read", "open"]);
 });
 
-test("the first text of the answer drops the waiting scenes", () => {
+test("a step that found nothing keeps the picture calm", () => {
+  const empty = { ...step(1, "find_symbol", { files: [], pieces: [] }), preview: [] };
+  assert.equal(chooseScene(answer([empty]), 0, 0).picture, "nothing");
+  assert.equal(chooseScene(answer([{ ...empty, scene: undefined }]), 0, 0).picture, "nothing");
+  // An older backend sends only the preview.
+  assert.equal(chooseScene(answer([{ ...step(1), scene: undefined }]), 0, 0).picture, "search");
+});
+
+test("the first text closes the block in the middle of a step, and no other step follows", () => {
   const early = answer([step(1), step(2), step(3)], "The");
-  assert.deepEqual(chooseScene(early, 0, 100), { step: 0, stage: 0, open: false, wait: null });
+  assert.deepEqual(chooseScene(early, 0, 100), { step: 0, picture: "search", open: false, wait: null, busy: false });
 });
 
-test("stop drops the waiting scenes", () => {
+test("stop closes the block, before the first step and between two steps", () => {
   const stopped = answer([step(1), step(2)], "", false);
-  assert.deepEqual(chooseScene(stopped, 0, 100), { step: 0, stage: 0, open: false, wait: null });
-  assert.equal(chooseScene(answer([step(1)], "", false), -1, 0).wait, null);
+  assert.deepEqual(chooseScene(stopped, 0, 100), { step: 0, picture: "search", open: false, wait: null, busy: false });
+  assert.deepEqual(chooseScene(answer([], "", false), -1, 0), { step: -1, picture: "wait", open: false, wait: null, busy: false });
 });
-
 function align(...texts) {
   return alignCode(texts.map((text) => ({ ...LINE, text })));
 }

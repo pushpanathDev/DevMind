@@ -47,7 +47,7 @@ function StepRow({ ref, name, note, unit, state, inFilm, result, onReplay }: Ste
 
   return (
     <li ref={ref} aria-current={current ? "step" : undefined} className="relative">
-      <span aria-hidden="true" className="pointer-events-none absolute -bottom-[22px] left-[15px] top-[22px] w-0.5 bg-[#232932] [li:last-child>&]:bottom-0">
+      <span aria-hidden="true" className="pointer-events-none absolute -bottom-[22px] left-[15px] top-[22px] w-0.5 bg-[#232932] [li:last-child>&]:hidden">
         <span className={`absolute inset-0 origin-top bg-gradient-to-b from-[#548cff] to-[#8cc8ff] ${fill}`} />
       </span>
       <button

@@ -24,6 +24,7 @@ export function CitationChip({ citation, open, onOpen }: Props) {
   return (
     <button
       type="button"
+      data-citation=""
       onClick={(e) => onOpen(e.currentTarget)}
       title={title}
       aria-pressed={open}

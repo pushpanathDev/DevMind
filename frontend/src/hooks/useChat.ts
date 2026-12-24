@@ -73,6 +73,7 @@ function applyEvent(msg: ChatMessage, evt: QueryStreamEvent): ChatMessage {
         found: evt.found ?? "",
         seconds: evt.seconds ?? 0,
         preview: evt.preview,
+        scene: evt.scene,
       };
       return { ...msg, agent_steps: [...(msg.agent_steps ?? []), step] };
     }
@@ -90,7 +91,7 @@ function applyEvent(msg: ChatMessage, evt: QueryStreamEvent): ChatMessage {
       return { ...msg, content: msg.content + (evt.text ?? "") };
     case "replace":
       // Same answer with model citation markers turned into [file:start-end].
-      return { ...msg, content: evt.text ?? msg.content };
+      return { ...msg, content: evt.text ?? msg.content, replaced: true };
     case "rate_limit":
       return {
         ...msg,

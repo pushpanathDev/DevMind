@@ -38,6 +38,31 @@ test("the result of a step is short", () => {
   assert.equal(resultText(step("read_lines", "src/a.py:1-200", "src/a.py:1-80", 7)), "Lines 1 to 80");
 });
 
+function withScene(files, found = "9 exact matches") {
+  return { ...step("search", "timeout", found, 7), scene: { files, pieces: [] } };
+}
+
+function lines(count) {
+  return Array.from({ length: count }, (_, index) => index + 1);
+}
+
+test("an exact search says how many matches in how many files", () => {
+  assert.equal(resultText(withScene([{ file: "a.py", lines: lines(12) }, { file: "b.py", lines: [3] }])), "13 matches in 2 files");
+  assert.equal(resultText(withScene([{ file: "a.py", lines: [4] }])), "1 match in 1 file");
+  assert.equal(resultText(withScene([{ file: "a.py", lines: [4, 5] }])), "2 matches in 1 file");
+});
+
+test("a full scene says or more", () => {
+  assert.equal(resultText(withScene([{ file: "a.py", lines: lines(60) }])), "60 or more matches in 1 file");
+  const many = Array.from({ length: 40 }, (_, index) => ({ file: `f${index}.py`, lines: [1, 2] }));
+  assert.equal(resultText(withScene(many)), "80 or more matches in 40 or more files");
+});
+
+test("without a scene, or with similar code only, the text stays", () => {
+  assert.equal(resultText(step("search", "timeout", "90 exact matches", 7)), "7 or more files");
+  assert.equal(resultText(withScene([], "0 exact matches")), "Similar code in 7 or more files");
+});
+
 test("a step without a preview cannot be opened", () => {
   assert.equal(hasPreview(step("search", "timeout", "9 exact matches", 5)), true);
   assert.equal(hasPreview(step("callers_of", "send", "", 0)), false);

@@ -46,10 +46,16 @@ export interface MainPart {
   symbol: string;
 }
 
+/** A file as a building: path, number of lines, and [indent, length] of every line. */
+export interface CityFile {
+  p: string;
+  n: number;
+  L: [number, number][];
+}
+
 /** What the backend knows so far for the film of a repo. Any part can be missing. */
 export interface FilmData {
-  /** Path, number of lines, and [indent, length] of every line. */
-  files?: { p: string; n: number; L: [number, number][] }[];
+  files?: CityFile[];
   pieces?: FilmPieceData[];
   /** Pairs of neighbours on the globe. */
   net?: [number, number][];
@@ -131,6 +137,29 @@ export interface PreviewLine {
   text: string;
 }
 
+/** The lines of a file that match a search. */
+export interface SceneFile {
+  file: string;
+  lines: number[];
+}
+
+/** A piece of code that a step looked at: its first lines with their numbers. */
+export interface ScenePiece {
+  file: string;
+  start: number;
+  end: number;
+  name: string;
+  /** For a caller the line that calls, which is also the first line of code. */
+  line: number | null;
+  code: [number, string][];
+}
+
+/** What a step looked at, for the animation. For callers and calls the first piece is the function itself. */
+export interface StepScene {
+  files: SceneFile[];
+  pieces: ScenePiece[];
+}
+
 /** One step of the agent, sent when it is finished. */
 export interface AgentStep {
   number: number;
@@ -140,6 +169,8 @@ export interface AgentStep {
   seconds: number;
   /** At most 7 lines; empty when nothing was found or the call was a repeat. */
   preview?: PreviewLine[];
+  /** Missing with an older backend. */
+  scene?: StepScene;
 }
 
 /** How an agent run ended, sent once after its last step. */
@@ -192,6 +223,8 @@ export interface ChatMessage {
   contexts?: ContextChunk[];
   /** Phase 2 W3: true while the RAG stream is actively receiving tokens */
   streaming?: boolean;
+  /** The text has been replaced by its final version */
+  replaced?: boolean;
   /** Best rerank score [0..1]; null for overviews and refusals */
   confidence?: number | null;
   confidence_label?: string | null;

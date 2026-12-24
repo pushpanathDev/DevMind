@@ -138,6 +138,7 @@ export function Chat(props: Props) {
               renderTurn={(turn, isLatest) => (
                 <TurnView
                   turn={turn}
+                  city={props.repoFiles.city}
                   isLatest={isLatest}
                   loading={loading}
                   waitSeconds={turn.answer ? rateLimitWaits[turn.answer.id] ?? 0 : 0}

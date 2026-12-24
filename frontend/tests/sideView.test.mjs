@@ -125,6 +125,13 @@ test("without sources there is no first source", () => {
   assert.equal(firstSource(answer("[src/api.py:1-2]", { contexts: [] })), null);
 });
 
+test("a citation with one line is found like a range of one line", () => {
+  const contexts = [{ file: "src/api.py", start_line: 1, end_line: 9, code: "x", sources: [] }];
+  const source = firstSource(answer("See [src/api.py:5].", { contexts }));
+  assert.deepEqual(source.lines, { start: 5, end: 5 });
+  assert.equal(source.index, 0);
+});
+
 function file(path, count) {
   return { path, symbols: [], symbol_count: count };
 }

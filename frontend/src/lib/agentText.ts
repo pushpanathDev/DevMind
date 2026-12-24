@@ -53,6 +53,28 @@ const NOTHING_FOUND: Record<string, string> = {
   callees_of: "No calls found",
 };
 
+/** The scene of a search holds at most this many files and this many line numbers of one file (see tools.py). */
+const SCENE_FILES = 40;
+const SCENE_FILE_LINES = 60;
+
+/** "127 matches in 15 files" from the scene of an exact search, or null without one. */
+function matchText(step: AgentStep): string | null {
+  const files = step.scene?.files ?? [];
+  if (files.length === 0) return null;
+  let matches = 0;
+  let fileFull = false;
+  for (const item of files) {
+    matches += item.lines.length;
+    if (item.lines.length >= SCENE_FILE_LINES) fileFull = true;
+  }
+  const manyFiles = files.length >= SCENE_FILES;
+  const matchWord = matches === 1 ? "match" : "matches";
+  const fileWord = files.length === 1 ? "file" : "files";
+  const matchCount = manyFiles || fileFull ? `${matches} or more` : `${matches}`;
+  const fileCount = manyFiles ? `${files.length} or more` : `${files.length}`;
+  return `${matchCount} ${matchWord} in ${fileCount} ${fileWord}`;
+}
+
 /** The result of a step in a few words. */
 export function resultText(step: AgentStep): string {
   if (!step.preview) return step.found;
@@ -64,6 +86,8 @@ export function resultText(step: AgentStep): string {
   const shown = count < FULL_PREVIEW ? `${count}` : `${count} or more`;
   switch (step.action) {
     case "search": {
+      const exact = matchText(step);
+      if (exact) return exact;
       const files = `${shown} ${count === 1 ? "file" : "files"}`;
       // Without an exact match the preview holds the code that is closest in meaning.
       return step.found.startsWith("0 ") ? `Similar code in ${files}` : files;

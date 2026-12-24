@@ -1,43 +1,69 @@
-import type { ChatMessage, PreviewLine } from "./types";
+import type { AgentStep, ChatMessage } from "./types";
 
-/** A scene stays on the screen for at least this long while other steps wait. */
-export const SCENE_MS = 1200;
+/** A step stays on the screen for at least this long. */
+export const SCENE_MS = 1900;
+/** The same while more than one other step waits. */
+export const BUSY_MS = 1100;
+
+/** wait: nothing found yet. used: the sources of a quick answer. nothing: a step that found nothing. */
+export type PictureKind = "wait" | "search" | "open" | "links" | "read" | "used" | "nothing";
 
 export interface Scene {
-  /** Index of the step in the title row; -1 before the first step. */
+  /** Index of the step on the screen; -1 before the first step. */
   step: number;
-  /** Index of the step drawn on the stage; -1 for the waiting picture. */
-  stage: number;
-  /** False when the answer has text or has ended: the stage closes. */
+  picture: PictureKind;
+  /** False when the answer has text or has ended: the block closes. */
   open: boolean;
   /** Milliseconds until the next step can be shown, or null when none waits. */
   wait: number | null;
+  /** More than one other step waits, so the picture plays faster. */
+  busy: boolean;
+}
+
+function pictureOf(step: AgentStep): PictureKind {
+  const { files = [], pieces = [] } = step.scene ?? {};
+  if (files.length + pieces.length + (step.preview?.length ?? 0) === 0) return "nothing";
+  switch (step.action) {
+    case "search":
+      return "search";
+    case "callers_of":
+    case "callees_of":
+      return "links";
+    case "read_lines":
+      return "read";
+    default:
+      return "open";
+  }
 }
 
 /** What the live view shows now. shown is the step on the screen and shownMs the time it has been there. */
 export function chooseScene(
-  answer: Pick<ChatMessage, "agent_steps" | "content" | "streaming">,
+  answer: Pick<ChatMessage, "agent_steps" | "contexts" | "content" | "streaming">,
   shown: number,
   shownMs: number,
 ): Scene {
   const steps = answer.agent_steps ?? [];
-  // A step without a preview keeps the picture of the step before it.
-  let stage = shown;
-  while (stage >= 0 && !steps[stage]?.preview?.length) stage--;
+  let picture: PictureKind = "wait";
+  if (steps[shown]) picture = pictureOf(steps[shown]);
+  else if (steps.length === 0 && answer.contexts?.length) picture = "used";
 
-  if (!answer.streaming || answer.content) return { step: shown, stage, open: false, wait: null };
-  if (shown >= steps.length - 1) return { step: shown, stage, open: true, wait: null };
-  const wait = shown < 0 ? 0 : Math.max(0, SCENE_MS - shownMs);
-  return { step: shown, stage, open: true, wait };
+  // The answer never waits for the pictures.
+  if (!answer.streaming || answer.content) return { step: shown, picture, open: false, wait: null, busy: false };
+
+  const waiting = steps.length - 1 - shown;
+  const busy = waiting > 1;
+  if (waiting <= 0) return { step: shown, picture, open: true, wait: null, busy };
+  const wait = shown < 0 ? 0 : Math.max(0, (busy ? BUSY_MS : SCENE_MS) - shownMs);
+  return { step: shown, picture, open: true, wait, busy };
 }
 
 function indentOf(text: string): number {
   return text.length - text.trimStart().length;
 }
 
-/** The code of a preview without the indentation that all its lines share. */
-export function alignCode(preview: PreviewLine[]): string[] {
-  const texts = preview.map((line) => line.text.replaceAll("\t", "    "));
+/** Lines of code without the indentation that all of them share. */
+export function alignCode(lines: { text: string }[]): string[] {
+  const texts = lines.map((line) => line.text.replaceAll("\t", "    "));
   const rest = texts.slice(1).filter((text) => text.trim() !== "");
   if (rest.length === 0) return texts.map((text) => text.trimStart());
 

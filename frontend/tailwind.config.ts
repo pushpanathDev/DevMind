@@ -62,7 +62,6 @@ const config: Config = {
         "card-blue":  "radial-gradient(90% 90% at 100% 0%, rgba(84,140,255,.26), rgba(84,140,255,0) 70%)",
         "card-coral": "radial-gradient(90% 90% at 100% 0%, rgba(255,138,110,.26), rgba(255,138,110,0) 70%)",
         "card-rose":  "radial-gradient(90% 90% at 100% 0%, rgba(214,96,140,.26), rgba(214,96,140,0) 70%)",
-        "beam": "linear-gradient(180deg, rgba(140,200,255,0), rgba(140,200,255,.16))",
       },
       boxShadow: {
         "modal": "0 24px 48px rgba(0,0,0,0.5)",
@@ -75,13 +74,6 @@ const config: Config = {
         "pulse-soft":  "pulse-soft 2.5s ease-in-out infinite",
         "find-lines":  "find-lines 8s cubic-bezier(.6,0,.2,1) infinite",
         "say":         "say 8s ease-out infinite",
-        /* The pictures of the search. Each one is over within the 1.2 s that a scene stays. */
-        "appear":      "fade-in 0.25s ease-out both",
-        "beam":        "beam 0.9s linear",
-        "beam-loop":   "beam 3.4s ease-in-out infinite",
-        "code-in":     "code-in 0.6s ease-out",
-        "read-light":  "read-light 0.4s ease-in both",
-        "draw":        "draw 0.6s 0.2s ease-in-out both",
       },
       keyframes: {
         "fade-in": {
@@ -113,25 +105,6 @@ const config: Config = {
         "say": {
           "0%, 66%":   { opacity: "0", transform: "translateY(8px)" },
           "74%, 100%": { opacity: "1", transform: "none" },
-        },
-        /* The beam is the lower edge of a layer that is as high as the stage. */
-        "beam": {
-          "0%":       { transform: "translateY(-100%)", opacity: "1" },
-          "90%":      { opacity: "1" },
-          "100%":     { transform: "translateY(40px)", opacity: "0" },
-        },
-        "code-in": {
-          "0%":   { transform: "translateY(204px)" },
-          "70%":  { transform: "translateY(-14px)" },
-          "100%": { transform: "translateY(0)" },
-        },
-        "read-light": {
-          from: { opacity: "1" },
-          to:   { opacity: "0" },
-        },
-        "draw": {
-          from: { clipPath: "inset(0 100% 0 0)" },
-          to:   { clipPath: "inset(0)" },
         },
       },
     },

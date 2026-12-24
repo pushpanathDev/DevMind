@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import { PathText } from "@/components/PathText";
 
 /** Inline code, [file:10-45], **bold** and *italic*, in this order. */
-const MARKS = /(`[^`]+`|\[[^\]\n]+?:\d+-\d+\]|\*\*[\s\S]+?\*\*|\*[^*\s](?:[^*]*[^*\s])?\*)/g;
+const MARKS = /(`[^`]+`|\[[^\]\n]+?:\d+(?:-\d+)?\]|\*\*[\s\S]+?\*\*|\*[^*\s](?:[^*]*[^*\s])?\*)/g;
 
 /** Inline code up to this length stays on one line. */
 const SHORT_CODE = 16;

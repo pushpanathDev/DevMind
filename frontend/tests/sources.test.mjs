@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  filesUsed, findSource, foundBy, githubLink, lineLabel, linesToHighlight, matchText, numberLines, parseCitation, symbolName,
+  filesUsed, findSource, foundBy, githubLink, lineLabel, linesToHighlight, matchText, numberLines, parseCitation, pieceTitle, symbolName,
 } from "../src/lib/sources.ts";
 
 function chunk(start, end, code, sources = ["dense"], file = "src/app.py") {
@@ -59,6 +59,20 @@ test("citations are read with and without the repo name", () => {
   assert.deepEqual(parseCitation("src/app.py:10-45"), expected);
   assert.deepEqual(parseCitation("flask | src/app.py:10-45"), expected);
   assert.equal(parseCitation("not a citation"), null);
+});
+
+test("a citation with one line is the same as a range of one line", () => {
+  assert.deepEqual(parseCitation("src/app.py:693"), { path: "src/app.py", lines: { start: 693, end: 693 } });
+  assert.deepEqual(parseCitation("flask | src/app.py:693"), { path: "src/app.py", lines: { start: 693, end: 693 } });
+});
+
+test("a piece is titled with its file name when it has no useful name", () => {
+  assert.equal(pieceTitle("run", "src/app.py"), "run");
+  assert.equal(pieceTitle("Box.size", "src/app.py"), "Box.size");
+  assert.equal(pieceTitle("<module>", "src/app.py"), "app.py");
+  assert.equal(pieceTitle("L1-60", "src/app.py"), "app.py");
+  assert.equal(pieceTitle("", "src/app.py"), "app.py");
+  assert.equal(pieceTitle("L1", "src/app.py"), "L1");
 });
 
 test("a citation finds the smallest source that holds its lines", () => {

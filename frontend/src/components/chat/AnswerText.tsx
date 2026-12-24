@@ -1,8 +1,9 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CopyButton } from "@/components/CopyButton";
 import { type Block, parseBlocks } from "@/lib/markdownBlocks";
+import { CitationFlights } from "@/lib/search/flights";
 import { InlineText } from "./InlineText";
 
 type RenderCitation = (raw: string) => React.ReactNode;
@@ -134,12 +135,30 @@ function BlockList({ blocks, renderCitation }: { blocks: Block[]; renderCitation
   return blocks.map((block, index) => <BlockView key={index} block={block} renderCitation={renderCitation} />);
 }
 
+interface Props {
+  text: string;
+  renderCitation: RenderCitation;
+  /** The answer is being written: its first citations fly in from the stack of cards. */
+  live: boolean;
+  stackRef: React.RefObject<SVGSVGElement | null>;
+}
+
 /** The markdown of an answer. Also works while the text is still arriving. */
-export function AnswerText({ text, renderCitation }: { text: string; renderCitation: RenderCitation }) {
+export function AnswerText({ text, renderCitation, live, stackRef }: Props) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const flightsRef = useRef<CitationFlights | null>(null);
   const blocks = useMemo(() => parseBlocks(text), [text]);
+
+  // Before the new text is painted, so that a citation is not seen in its place too early.
+  useLayoutEffect(() => {
+    flightsRef.current ??= new CitationFlights();
+    flightsRef.current.check(boxRef.current!, stackRef.current, live);
+  }, [text, live, stackRef]);
+  useEffect(() => () => flightsRef.current?.stop(), []);
+
   return (
     // pre-line shows the line breaks inside a block.
-    <div className="flex flex-col gap-[18px] whitespace-pre-line break-words">
+    <div ref={boxRef} className="flex flex-col gap-[18px] whitespace-pre-line break-words">
       <BlockList blocks={blocks} renderCitation={renderCitation} />
     </div>
   );

@@ -1,13 +1,16 @@
+import { useRef } from "react";
 import { ChevronDown } from "lucide-react";
 import { fallbackText } from "@/lib/agentText";
 import { findSource, parseCitation, type SourceSelection } from "@/lib/sources";
-import type { ChatMessage } from "@/lib/types";
+import type { ChatMessage, CityFile } from "@/lib/types";
 import { AnswerText } from "./AnswerText";
 import { CitationChip } from "./CitationChip";
 import { LiveSearch } from "./LiveSearch";
 
 interface Props {
   answer: ChatMessage;
+  /** The files of the repo as buildings, for the animation of the search. */
+  city: CityFile[] | null;
   /** Seconds left before a retry is allowed, after a rate limit. */
   waitSeconds: number;
   /** The source whose code is open, when it belongs to this answer. */
@@ -33,7 +36,9 @@ function waitText(seconds: number): string {
   return `The free answer service is busy. You can try again in ${wait}.`;
 }
 
-export function Answer({ answer, waitSeconds, source, onOpenSource }: Props) {
+export function Answer({ answer, city, waitSeconds, source, onOpenSource }: Props) {
+  /** The small stack of cards in the line about the search. */
+  const stackRef = useRef<SVGSVGElement>(null);
   const contexts = answer.contexts ?? [];
   const fallback = answer.agent_result ? fallbackText(answer.agent_result) : null;
   const rewritten = answer.rewritten_queries ?? [];
@@ -58,12 +63,17 @@ export function Answer({ answer, waitSeconds, source, onOpenSource }: Props) {
   return (
     <>
       {/* An answer that is asked again keeps its id, but gets a new time. */}
-      <LiveSearch key={answer.timestamp.getTime()} answer={answer} />
+      <LiveSearch key={answer.timestamp.getTime()} answer={answer} city={city} stackRef={stackRef} />
       {fallback && <p className="-mt-2 max-w-line text-[13.5px] text-dm-text-2">{fallback}</p>}
       {answer.role === "error" && <p role="alert" className="max-w-line break-words text-red-400">{answer.content}</p>}
       {answer.role === "rate_limit" && <p className="text-dm-text-2">{waitText(waitSeconds)}</p>}
       {answer.role === "assistant" && answer.content && (
-        <AnswerText text={answer.content} renderCitation={renderCitation} />
+        <AnswerText
+          text={answer.content}
+          renderCitation={renderCitation}
+          live={!!answer.streaming && !answer.replaced}
+          stackRef={stackRef}
+        />
       )}
       {answer.interrupted && (
         <p className="text-dm-text-2">

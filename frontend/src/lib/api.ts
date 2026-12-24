@@ -9,6 +9,7 @@
  */
 
 import type {
+  CityFile,
   ConversationMode,
   ConversationOut,
   ConversationWithMessages,
@@ -129,6 +130,9 @@ export const listFiles = (id: string) => request<RepoFile[]>(`/repos/${id}/files
 
 /** The functions that hold the repo together, best first. Empty without calls between files. */
 export const listMainParts = (id: string) => request<MainPart[]>(`/repos/${id}/main-parts`);
+
+/** The files of a repo as buildings. */
+export const getCity = (id: string) => request<{ files: CityFile[] }>(`/repos/${id}/city`);
 
 /** The data for the film of a repo being added, as far as it is known. */
 export const getRepoFilm = (id: string, signal: AbortSignal) =>

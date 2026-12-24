@@ -3,11 +3,13 @@ import { CopyButton } from "@/components/CopyButton";
 import { isAgentLimit } from "@/lib/agentText";
 import type { Turn } from "@/lib/chatMessages";
 import type { SourceSelection } from "@/lib/sources";
+import type { CityFile } from "@/lib/types";
 import { Answer } from "./Answer";
 import { SourcesLine } from "./SourcesLine";
 
 interface Props {
   turn: Turn;
+  city: CityFile[] | null;
   isLatest: boolean;
   /** Any answer is being written. */
   loading: boolean;
@@ -40,7 +42,7 @@ export function TurnView(props: Props) {
       </h2>
 
       {answer ? (
-        <Answer answer={answer} waitSeconds={waitSeconds} source={source} onOpenSource={onOpenSource} />
+        <Answer answer={answer} city={props.city} waitSeconds={waitSeconds} source={source} onOpenSource={onOpenSource} />
       ) : (
         <p className="text-dm-text-2">No answer was saved for this question.</p>
       )}

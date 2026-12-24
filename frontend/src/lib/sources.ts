@@ -69,11 +69,12 @@ export function linesToHighlight(chunk: ContextChunk, cited: LineRange | null): 
   return cited;
 }
 
-/** Read "file:10-45" or "repo | file:10-45". */
+/** Read "file:10-45", "file:10" (the same as 10-10) or "repo | file:10-45". */
 export function parseCitation(raw: string): Citation | null {
-  const match = raw.match(/^(?:.*\|)?\s*(.+):(\d+)-(\d+)$/);
+  const match = raw.match(/^(?:.*\|)?\s*(.+):(\d+)(?:-(\d+))?$/);
   if (!match) return null;
-  return { path: match[1].trim(), lines: { start: Number(match[2]), end: Number(match[3]) } };
+  const start = Number(match[2]);
+  return { path: match[1].trim(), lines: { start, end: match[3] ? Number(match[3]) : start } };
 }
 
 /** The source a citation points to: the smallest one that holds its lines, or the one that shares most. */
@@ -99,7 +100,7 @@ export function findSource(contexts: ContextChunk[], citation: Citation): number
 }
 
 /** Inline code, which can hold brackets of its own, or [file:10-45]. */
-const CODE_OR_CITATION = /`[^`]+`|\[([^\]\n]+?:\d+-\d+)\]/g;
+const CODE_OR_CITATION = /`[^`]+`|\[([^\]\n]+?:\d+(?:-\d+)?)\]/g;
 
 /** The first citation in the text that has a source, else the first source. Null without sources. */
 export function firstSource(answer: ChatMessage): SourceSelection | null {
@@ -183,6 +184,12 @@ export function matchText(label: string): string {
 
 export function fileName(path: string): string {
   return path.split("/").pop() ?? path;
+}
+
+/** The title of a piece of code: its name, or the file name when it has none, is "<module>" or only "L1-60". */
+export function pieceTitle(name: string, path: string): string {
+  if (!name || name === "<module>" || /^L\d+-\d+$/.test(name)) return fileName(path);
+  return name;
 }
 
 /** "20-78", or "20" for a single line. */

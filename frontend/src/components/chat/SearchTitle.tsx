@@ -18,8 +18,8 @@ export function SearchTitle({ answer, scene }: { answer: ChatMessage; scene: Sce
     title = "Writing the answer";
     result = countFiles(files.length);
   }
-  // The passing beam already shows that work goes on.
-  const resting = scene.stage >= 0 || files.length > 0;
+  // The passing light already shows that work goes on.
+  const resting = scene.picture !== "wait";
 
   return (
     <div role="status" className="flex h-11 items-center gap-2 border-b border-dm-border pl-4 pr-3.5 text-[15px]">

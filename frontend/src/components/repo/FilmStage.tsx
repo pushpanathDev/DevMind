@@ -67,8 +67,8 @@ export function FilmStage({ data, status, openedLate, learned, copying, playerRe
     >
       <canvas ref={canvasRef} role="img" aria-label="Animated picture of the repository's code" className="absolute inset-0 h-full w-full" />
       <div className="pointer-events-none absolute inset-x-[18px] bottom-[22px] flex flex-col items-start lg:inset-x-7">
-        {/* Above the caption, so that a growing number does not move it. */}
-        <strong ref={counterRef} className="text-[32px] font-semibold leading-[1.2] tracking-[-0.03em]" />
+        {/* Above the caption, so that a growing number does not move it. On wide screens the steps beside the film show it. */}
+        <strong ref={counterRef} className="text-[32px] font-semibold leading-[1.2] tracking-[-0.03em] lg:hidden" />
         <span aria-live="polite" className="min-w-0 text-dm-text-2 [overflow-wrap:anywhere]">{caption}</span>
       </div>
     </section>
