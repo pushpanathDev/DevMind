@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Book, ExternalLink, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { Logo } from "@/components/Logo";
+import { PendingLink } from "@/components/PendingLink";
 import type { useConversations } from "@/hooks/useConversations";
 import { useUser } from "@/hooks/useUser";
 import type { Repo } from "@/lib/types";
@@ -75,11 +76,13 @@ export function Rail({ repo, repos, chats, onReindex, onDeleteRepo, onProblem, c
               <li key={item.id}>
                 <Link
                   href={`/repos/${item.id}`}
+                  prefetch
                   replace={close !== undefined}
                   className="flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 text-dm-text-2 -outline-offset-2 transition-colors hover:bg-dm-elevated lg:min-h-[38px]"
                 >
                   <Book aria-hidden="true" className="h-4 w-4 flex-shrink-0" />
                   <span className="truncate" title={item.name}>{item.name}</span>
+                  <PendingLink />
                   {item.status !== "ready" && (
                     <span className="ml-auto text-[13px] text-dm-text-3">{item.status === "failed" ? "Failed" : "Indexing"}</span>
                   )}

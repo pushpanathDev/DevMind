@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { DeleteRepoDialog } from "@/components/DeleteRepoDialog";
+import { PendingLink } from "@/components/PendingLink";
 import { StatusBadge } from "@/components/StatusBadge";
 import { type MenuItem, RowMenu } from "@/components/workspace/RowMenu";
 import type { Repo } from "@/lib/types";
@@ -49,10 +50,14 @@ export function RepoCard({ repo, index, collapsed, onDelete, onReindex }: Props)
       {/* The link reaches over the whole card. The menu sits above it. */}
       <Link
         href={`/repos/${repo.id}`}
+        prefetch
         className="flex flex-col pr-9 after:absolute after:inset-0 after:rounded-[14px] focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-dm-accent"
       >
         <span className="break-words text-sm text-dm-text-2">{owner}</span>
         <span className="break-words text-[26px] font-bold leading-[1.2] tracking-[-0.025em]">{name}</span>
+        <span className="absolute right-14 top-5">
+          <PendingLink label="Opening…" />
+        </span>
       </Link>
       <div className="absolute right-1.5 top-1.5">
         <RowMenu label={`Actions for ${repoPath}`} items={items} />

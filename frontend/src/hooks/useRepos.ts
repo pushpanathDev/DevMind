@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRepo, deleteRepo, listRepos, reindexRepo } from "@/lib/api";
-import { useUser } from "@/hooks/useUser";
+import { getSavedRepos, saveRepos } from "@/lib/savedRepos";
 import type { Repo } from "@/lib/types";
 
 const ACTIVE_POLL_MS = 4_000;
@@ -12,9 +12,8 @@ const MESSAGE_MS = 6_000;
 
 /** The user's repos, polled faster while one of them is being indexed. */
 export function useRepos() {
-  const { user, loading: userLoading } = useUser();
-  const [repos, setRepos] = useState<Repo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [repos, setRepos] = useState<Repo[]>(() => getSavedRepos() ?? []);
+  const [loading, setLoading] = useState(() => getSavedRepos() === null);
   const [loadFailed, setLoadFailed] = useState(false);
   /** True once the first request has taken longer than 3 seconds. */
   const [slow, setSlow] = useState(false);
@@ -32,6 +31,7 @@ export function useRepos() {
         if (!deletedRef.current.has(repo.id)) kept.push(repo);
       }
       setRepos(kept);
+      saveRepos(kept);
       setLoadFailed(false);
     } catch {
       setLoadFailed(true);
@@ -40,11 +40,9 @@ export function useRepos() {
     }
   }, []);
 
-  // Load after the sign-in is known, and again when another user signs in.
-  const userId = user?.id;
   useEffect(() => {
-    if (!userLoading) void refresh();
-  }, [refresh, userId, userLoading]);
+    void refresh();
+  }, [refresh]);
 
   useEffect(() => {
     if (!loading) return;
@@ -64,12 +62,24 @@ export function useRepos() {
     void refresh();
   };
 
+  const add = async (gitUrl: string) => {
+    const repo = await createRepo(gitUrl);
+    saveRepos(null);
+    return repo;
+  };
+
+  const reindex = async (id: string) => {
+    await reindexRepo(id);
+    saveRepos(null);
+  };
+
   const remove = async (repo: Repo) => {
     setDeleteError(null);
     setCollapsedIds((ids) => [...ids, repo.id]);
     const collapsed = new Promise((resolve) => setTimeout(resolve, COLLAPSE_MS));
     try {
       await deleteRepo(repo.id);
+      saveRepos(null);
       await collapsed;
       deletedRef.current.add(repo.id);
       setRepos((items) => items.filter((item) => item.id !== repo.id));
@@ -84,6 +94,6 @@ export function useRepos() {
 
   return {
     repos, loading, loadFailed, slow, collapsedIds, deleteError,
-    reload, add: createRepo, remove, reindex: reindexRepo,
+    reload, add, remove, reindex,
   };
 }

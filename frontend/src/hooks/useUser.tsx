@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchCurrentUser } from "@/lib/api";
 import { clearToken, isAuthenticated, setToken } from "@/lib/auth";
+import { saveRepos } from "@/lib/savedRepos";
 import type { User } from "@/lib/types";
 
 interface UserState {
@@ -51,6 +52,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const signOut = () => {
     ++loadRef.current;
     clearToken();
+    saveRepos(null);
     setUser(null);
     setLoading(false);
     router.replace("/login");

@@ -3,23 +3,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Loader2 } from "lucide-react";
 import { useRepoStatus } from "@/hooks/useRepoStatus";
-import { Header } from "@/components/Header";
 import { FailedScreen } from "@/components/repo/FailedScreen";
 import { IndexingScreen } from "@/components/repo/IndexingScreen";
+import { OpeningRepo, RepoShell } from "@/components/repo/RepoShell";
 import { Workspace } from "@/components/workspace/Workspace";
 import { ApiError } from "@/lib/api";
-
-/** A page with the header and the glow, for a repo that cannot be opened yet. */
-function RepoShell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex min-h-screen flex-col bg-glow-reading leading-[1.55]">
-      <Header />
-      {children}
-    </div>
-  );
-}
 
 export default function RepoPage() {
   const { id } = useParams<{ id: string }>();
@@ -64,16 +53,7 @@ export default function RepoPage() {
     );
   }
 
-  if (!repo) {
-    return (
-      <RepoShell>
-        <main className="flex flex-1 items-center justify-center gap-3 px-page pb-11 text-dm-text-2">
-          <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" />
-          <p role="status">Opening the repo…</p>
-        </main>
-      </RepoShell>
-    );
-  }
+  if (!repo) return <OpeningRepo />;
 
   const handleReindex = async () => {
     setReindexing(true);

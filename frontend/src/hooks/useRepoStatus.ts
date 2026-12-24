@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, deleteRepo, getRepo, reindexRepo, streamRepoStatus } from "@/lib/api";
 import type { Learned } from "@/lib/film/scene";
+import { getReadyRepo, saveRepos } from "@/lib/savedRepos";
 import type { Repo } from "@/lib/types";
 import { useRepoFilm } from "./useRepoFilm";
 
@@ -21,7 +22,7 @@ const NO_COUNTS: IndexCounts = { files: null, chunks: null, callLinks: null };
 
 /** One repo, kept up to date by its live status stream. */
 export function useRepoStatus(id: string) {
-  const [repo, setRepo] = useState<Repo | null>(null);
+  const [repo, setRepo] = useState<Repo | null>(() => getReadyRepo(id));
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   /** Null until the first event: a page opened during indexing does not know the step yet. */
@@ -103,11 +104,15 @@ export function useRepoStatus(id: string) {
 
   const reindex = async () => {
     setRepo(await reindexRepo(id));
+    saveRepos(null);
     resetFilm();
     startStream();
   };
 
-  const remove = () => deleteRepo(id);
+  const remove = async () => {
+    await deleteRepo(id);
+    saveRepos(null);
+  };
 
   return { repo, error, notFound, activeStep, counts, learned, film, refresh, reindex, remove };
 }
