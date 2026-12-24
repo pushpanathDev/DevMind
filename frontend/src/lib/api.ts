@@ -12,6 +12,7 @@ import type {
   ConversationMode,
   ConversationOut,
   ConversationWithMessages,
+  FilmData,
   QueryStreamEvent,
   Repo,
   RepoFile,
@@ -124,6 +125,10 @@ export const listRepos = () => request<Repo[]>("/repos");
 export const getRepo = (id: string) => request<Repo>(`/repos/${id}`);
 
 export const listFiles = (id: string) => request<RepoFile[]>(`/repos/${id}/files`);
+
+/** The data for the film of a repo being added, as far as it is known. */
+export const getRepoFilm = (id: string, signal: AbortSignal) =>
+  request<FilmData>(`/repos/${id}/film`, { signal });
 
 /** Read authenticated repo indexing status events from the SSE endpoint. */
 export async function streamRepoStatus(

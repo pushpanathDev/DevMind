@@ -9,7 +9,7 @@ import { Logo } from "./Logo";
 import { SearchField } from "./SearchField";
 
 /** The top bar of the home page and of a repo that is not ready. It also owns Ctrl+K. */
-export function Header({ note }: { note?: string }) {
+export function Header() {
   const { user, signOut } = useUser();
   const [paletteOpen, setPaletteOpen] = useState(false);
 
@@ -21,13 +21,7 @@ export function Header({ note }: { note?: string }) {
         <Logo />
       </Link>
 
-      {note && (
-        <p className="order-last basis-full text-[15px] text-dm-text-2 lg:order-none lg:ml-auto lg:basis-auto">
-          {note}
-        </p>
-      )}
-
-      <div className={`ml-auto flex items-center gap-3 sm:gap-[22px] ${note ? "lg:ml-0" : ""}`}>
+      <div className="ml-auto flex items-center gap-3 sm:gap-[22px]">
         <SearchField onClick={() => setPaletteOpen(true)} />
         {user && <span className="hidden max-w-48 truncate text-[15px] sm:block">{user.name}</span>}
         <button

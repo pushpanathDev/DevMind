@@ -11,11 +11,11 @@ import { IndexingScreen } from "@/components/repo/IndexingScreen";
 import { Workspace } from "@/components/workspace/Workspace";
 import { ApiError } from "@/lib/api";
 
-/** Every state except the ready repo: a page with the header and the glow. */
-function RepoShell({ note, children }: { note?: string; children: React.ReactNode }) {
+/** A page with the header and the glow, for a repo that cannot be opened yet. */
+function RepoShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col bg-glow-reading leading-[1.55]">
-      <Header note={note} />
+      <Header />
       {children}
     </div>
   );
@@ -24,7 +24,7 @@ function RepoShell({ note, children }: { note?: string; children: React.ReactNod
 export default function RepoPage() {
   const { id } = useParams<{ id: string }>();
 
-  const { repo, error, notFound, activeStep, counts, refresh, reindex, remove } = useRepoStatus(id);
+  const { repo, error, notFound, activeStep, counts, learned, film, refresh, reindex, remove } = useRepoStatus(id);
   const [reindexing, setReindexing] = useState(false);
   const [reindexError, setReindexError] = useState<string | null>(null);
   /** Indexing was seen in this visit: its result is shown before the chat. */
@@ -97,14 +97,14 @@ export default function RepoPage() {
 
   if (repo.status !== "ready" || sawIndexing) {
     return (
-      <RepoShell note={repo.status === "ready" ? undefined : "You can leave this page. Reading continues."}>
-        <IndexingScreen
-          repo={repo}
-          activeStep={activeStep}
-          counts={counts}
-          onOpenChat={() => setSawIndexing(false)}
-        />
-      </RepoShell>
+      <IndexingScreen
+        repo={repo}
+        activeStep={activeStep}
+        counts={counts}
+        learned={learned}
+        film={film}
+        onOpenChat={() => setSawIndexing(false)}
+      />
     );
   }
 

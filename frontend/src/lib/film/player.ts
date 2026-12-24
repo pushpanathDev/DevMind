@@ -1,0 +1,357 @@
+import type { FilmData, RepoStatus } from "../types";
+import { Camera } from "./camera";
+import { connectScene } from "./connectScene";
+import { copyScene } from "./copyScene";
+import { readFilmData, type FilmRepo } from "./data";
+import { COLORS, FAINT, GREY, blankMarks, clamp, copyMarks, ease, mix } from "./draw";
+import type { Globe } from "./globe";
+import { drawGround, pose } from "./ground";
+import { SWING_START, learnScene } from "./learnScene";
+import { readScene } from "./readScene";
+import { UNITS, type Film, type Learned, type Scene } from "./scene";
+import { CONNECT, GROUND, LEARN, SCENE_SECONDS, canPlay, filmParts, latestScene, nextScene } from "./schedule";
+import { splitScene } from "./splitScene";
+
+/** The names of a scene fade out in this time before the next one starts. */
+const LEAVE_SECONDS = 0.45;
+/** Without motion each scene shows its picture at this time. In the last one a ring passes until 5.3. */
+const END_PICTURE = [5, 5, 5, 5, 5.35];
+
+/** What the page knows about the repo. */
+export interface FilmInput {
+  data: FilmData | null;
+  status: RepoStatus;
+  openedLate: boolean;
+  learned: Learned | null;
+}
+
+/** What the page has to know about the film. */
+export interface FilmView {
+  scene: number;
+  /** The counter of the scene has reached its end. */
+  done: boolean;
+  /** The scene is done, but the data of the next one is not there yet. */
+  waiting: boolean;
+}
+
+/** Plays the film of a repo on a canvas. It draws only while the tab is visible. */
+export class FilmPlayer implements Film {
+  readonly g: CanvasRenderingContext2D;
+  readonly font: string;
+  readonly still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  readonly camera = new Camera();
+  readonly globe: Globe = { yaw: 0, pitch: 0, left: 0, last: 0, dt: 0 };
+  clock = 0;
+  leaving = 1;
+  lit = 0;
+  waited = false;
+
+  private input: FilmInput = { data: null, status: "pending", openedLate: false, learned: null };
+  /** The data of the repo that is on the screen. */
+  private data: FilmData | null = null;
+  private parts = filmParts(null);
+  private repo: FilmRepo | null = null;
+  private scenes: Scene[] = [];
+  private scene = GROUND;
+  /** False after a jump: the scene then stays. */
+  private playing = true;
+  /** Clock time when the scene started, and the seconds it has waited for data. */
+  private start = 0;
+  private held = 0;
+
+  /** Where every line is now, and where it was when the scene started. */
+  private now = blankMarks(0);
+  private from = blankMarks(0);
+  /** The lines of each colour, collected for every picture. */
+  private buckets: Int32Array[] = [];
+  private readonly used = new Int32Array(COLORS.length);
+
+  private frameId = 0;
+  private lastFrame = 0;
+  private caption = "";
+  private view: FilmView = { scene: GROUND, done: false, waiting: false };
+  private readonly sizeWatch = new ResizeObserver(() => this.resize());
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly counter: HTMLElement,
+    private readonly onView: (view: FilmView) => void,
+    private readonly onCaption: (caption: string) => void,
+  ) {
+    this.g = canvas.getContext("2d")!;
+    this.font = getComputedStyle(canvas).fontFamily;
+    this.sizeWatch.observe(canvas);
+    document.addEventListener("visibilitychange", this.handleVisibility);
+  }
+
+  get ready() {
+    return this.input.status === "ready";
+  }
+
+  get learned() {
+    return this.input.learned;
+  }
+
+  /** Takes over what the page knows. The next picture shows it. */
+  update(input: FilmInput) {
+    this.input = input;
+    this.wake();
+  }
+
+  /** Plays one scene and stays there. */
+  jump(scene: number) {
+    if (!this.repo) return;
+    this.playing = false;
+    this.enter(scene, true);
+    this.wake();
+  }
+
+  /** Plays everything from the start. */
+  play() {
+    if (!this.repo) return;
+    this.camera.turnX = this.camera.turnY = 0;
+    this.playing = true;
+    this.enter(0, true);
+    this.wake();
+  }
+
+  /** The viewer turns the picture by this many pixels. */
+  turn(dx: number, dy: number) {
+    this.camera.turnX += dx * 0.006;
+    this.camera.turnY = Math.max(-1, Math.min(1, this.camera.turnY + dy * 0.005));
+    this.wake();
+  }
+
+  stop() {
+    cancelAnimationFrame(this.frameId);
+    this.sizeWatch.disconnect();
+    document.removeEventListener("visibilitychange", this.handleVisibility);
+  }
+
+  say = (caption: string) => {
+    if (caption === this.caption) return;
+    this.caption = caption;
+    this.onCaption(caption);
+  };
+
+  private handleVisibility = () => {
+    cancelAnimationFrame(this.frameId);
+    this.frameId = 0;
+    this.wake();
+  };
+
+  /** Asks for the next picture, if none is coming. */
+  private wake() {
+    if (this.frameId || document.hidden) return;
+    this.frameId = requestAnimationFrame(this.frame);
+  }
+
+  private frame = (ms: number) => {
+    this.frameId = 0;
+    const seconds = Math.min(0.05, (ms - this.lastFrame) / 1000);
+    this.lastFrame = ms;
+    // The size is not known yet: resize() asks again.
+    if (!this.camera.width) return;
+    this.advance(seconds);
+    this.draw();
+    if (!this.still) this.wake();
+  };
+
+  private advance(seconds: number) {
+    if (!this.still) this.clock += seconds;
+    const isNew = this.input.data !== this.data;
+    if (isNew) this.readData();
+    if (!this.playing) return;
+
+    if (this.still) {
+      const latest = this.input.status === "pending" ? GROUND : latestScene(this.parts);
+      if (isNew || latest !== this.scene) this.enter(latest, true);
+      return;
+    }
+
+    // Asked a little early, so that the names can fade out before the change.
+    const next = nextScene({
+      scene: this.scene,
+      seconds: this.clock - this.start - this.held + LEAVE_SECONDS,
+      parts: this.parts,
+      status: this.input.status,
+      openedLate: this.input.openedLate,
+    });
+    if (next === this.scene) {
+      this.leaving = 1;
+      return;
+    }
+    if (next === GROUND || this.scene === GROUND) {
+      this.enter(next, true);
+      return;
+    }
+    this.leaving -= seconds / LEAVE_SECONDS;
+    if (this.leaving <= 0) this.enter(next, false);
+  }
+
+  /** Takes new data. A scene that is on goes on with it. */
+  private readData() {
+    this.data = this.input.data;
+    this.parts = filmParts(this.data);
+    this.repo = this.data && readFilmData(this.data);
+    const count = this.repo?.lines.length ?? 0;
+    this.now = blankMarks(count);
+    this.from = blankMarks(count);
+    this.buckets = COLORS.map(() => new Int32Array(count));
+    if (this.repo) {
+      this.buildScenes();
+    } else {
+      this.playing = true;
+      this.enter(GROUND, true);
+    }
+  }
+
+  /** Makes the scenes for the data and the size. The running one keeps its time, its turn and its light. */
+  private buildScenes() {
+    if (!this.repo) return;
+    this.scenes = [
+      copyScene(this, this.repo),
+      readScene(this, this.repo),
+      splitScene(this, this.repo),
+      learnScene(this, this.repo),
+      connectScene(this, this.repo),
+    ];
+    if (this.scene === GROUND) return;
+    const { lit, waited } = this;
+    const globe = { ...this.globe };
+    this.comeFromBefore(this.scene);
+    Object.assign(this.globe, globe);
+    this.lit = lit;
+    this.waited = waited;
+  }
+
+  /** Puts every line where the scene before this one leaves it. */
+  private comeFromBefore(scene: number) {
+    const before = this.scenes[Math.max(0, scene - 1)];
+    const seconds = scene === 0 ? 0 : SCENE_SECONDS[scene - 1];
+    before.enter?.();
+    before.move(seconds, seconds);
+    copyMarks(this.now, before.goal);
+    if (scene === 0) this.now.w.fill(0);
+    copyMarks(this.from, this.now);
+  }
+
+  private resize() {
+    const { clientWidth, clientHeight } = this.canvas;
+    if (!clientWidth || !clientHeight) return;
+    const sharp = Math.min(2, window.devicePixelRatio || 1);
+    this.camera.width = clientWidth;
+    this.camera.height = clientHeight;
+    this.canvas.width = clientWidth * sharp;
+    this.canvas.height = clientHeight * sharp;
+    this.g.setTransform(sharp, 0, 0, sharp, 0, 0);
+    this.buildScenes();
+    // A new size clears the canvas, so the picture is drawn before it is shown.
+    this.draw();
+    this.wake();
+  }
+
+  /** Starts a scene, from where the lines are now or, after a jump, from the end of the scene before. */
+  private enter(scene: number, jumped: boolean) {
+    if (jumped && scene !== GROUND) this.comeFromBefore(scene);
+    else copyMarks(this.from, this.now);
+    this.scene = scene;
+    this.start = this.clock - (this.still ? END_PICTURE[scene] ?? 0 : 0);
+    this.held = 0;
+    this.leaving = 1;
+    this.globe.last = this.clock;
+    this.scenes[scene]?.enter?.();
+    this.say(UNITS[scene] ?? "");
+  }
+
+  private draw() {
+    const { g, camera } = this;
+    g.globalAlpha = 1;
+    g.clearRect(0, 0, camera.width, camera.height);
+    const age = this.clock - this.start;
+    if (this.scene === GROUND) {
+      pose(this, 0, 0, 1);
+      drawGround(this, null, this.still ? 1 : clamp(age / 1.2), 0);
+      this.report(null, 0);
+      return;
+    }
+
+    const scene = this.scenes[this.scene];
+    if (this.scene === LEARN && !this.parts.directions) this.held = Math.max(this.held, age - SWING_START);
+    const t = age - this.held;
+    scene.move(t, age);
+    scene.under(t, age);
+    this.drawLines(scene, age);
+    g.globalAlpha = 1;
+    scene.over(t, age);
+    this.report(scene, t);
+  }
+
+  /** Moves every line towards its goal and draws them, one colour after another. */
+  private drawLines(scene: Scene, age: number) {
+    const { g, now, from, used, buckets } = this;
+    const goal = scene.goal;
+    const lines = this.repo?.lines ?? [];
+    used.fill(0);
+    for (let i = 0; i < lines.length; i++) {
+      const k = scene.blend === null ? 1 : ease(age / scene.blend - scene.delay(lines[i]));
+      now.x[i] = mix(from.x[i], goal.x[i], k);
+      now.y[i] = mix(from.y[i], goal.y[i], k);
+      now.w[i] = mix(from.w[i], goal.w[i], k);
+      now.h[i] = mix(from.h[i], goal.h[i], k);
+      now.v[i] = mix(from.v[i], goal.v[i], k);
+      const color = k > 0.5 ? goal.c[i] : from.c[i];
+      now.c[i] = color;
+      buckets[color][used[color]++] = i;
+    }
+
+    g.lineWidth = 1;
+    for (let color = 0; color < COLORS.length; color++) {
+      if (!used[color]) continue;
+      const list = buckets[color];
+      g.globalAlpha = (color % FAINT === GREY ? 0.6 : 0.92) * (color >= FAINT ? 0.34 : 1) * scene.fade;
+      if (scene.strokes) {
+        g.strokeStyle = COLORS[color];
+        g.beginPath();
+        for (let j = 0; j < used[color]; j++) {
+          const i = list[j];
+          const w = now.w[i];
+          const v = now.v[i];
+          if (w * w + v * v <= 0.05) continue;
+          g.moveTo(now.x[i], now.y[i]);
+          g.lineTo(now.x[i] + w, now.y[i] + v);
+        }
+        g.stroke();
+      } else {
+        g.fillStyle = COLORS[color];
+        for (let j = 0; j < used[color]; j++) {
+          const i = list[j];
+          if (now.w[i] > 0.1) g.fillRect(now.x[i], now.y[i], now.w[i], now.h[i]);
+        }
+      }
+    }
+  }
+
+  /** Writes the counter, and tells the page when the scene or its state has changed. */
+  private report(scene: Scene | null, t: number) {
+    const part = scene ? scene.progress(t) : 0;
+    let count = "";
+    if (scene) {
+      count = Math.round(scene.total * part).toLocaleString("en");
+      // After the wait the pieces have been counted already.
+      if (this.scene === LEARN && this.waited) count = scene.total.toLocaleString("en");
+      if (this.scene === LEARN && !this.parts.directions && !this.ready) {
+        // The backend counts smaller parts of the code, so its share is taken of the pieces.
+        const share = this.learned?.total ? this.learned.done / this.learned.total : 0;
+        count = `${Math.round(scene.total * share).toLocaleString("en")} of ${count}`;
+      }
+    }
+    if (this.counter.textContent !== count) this.counter.textContent = count;
+
+    const done = part === 1;
+    const waiting = done && this.scene < CONNECT && !canPlay(this.scene + 1, this.parts);
+    if (this.scene === this.view.scene && done === this.view.done && waiting === this.view.waiting) return;
+    this.view = { scene: this.scene, done, waiting };
+    this.onView(this.view);
+  }
+}

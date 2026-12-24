@@ -25,6 +25,36 @@ export interface RepoFile {
   symbol_count: number;
 }
 
+/** A function or class in the film: its file and lines. v, o and g are known only after the embed step. */
+export interface FilmPieceData {
+  f: number;
+  /** First and last line, counted from 1. */
+  s: number;
+  e: number;
+  n: string;
+  /** "c" for a class. */
+  k: string;
+  /** Direction by meaning, place on the globe and group. */
+  v?: [number, number, number];
+  o?: [number, number, number];
+  g?: number;
+}
+
+/** What the backend knows so far for the film of a repo. Any part can be missing. */
+export interface FilmData {
+  /** Path, number of lines, and [indent, length] of every line. */
+  files?: { p: string; n: number; L: [number, number][] }[];
+  pieces?: FilmPieceData[];
+  /** Pairs of neighbours on the globe. */
+  net?: [number, number][];
+  /** A piece and the pieces most like it, each with its likeness. */
+  near?: [number, [number, number][]][];
+  /** Caller, called piece, times. */
+  edges?: [number, number, number][];
+  /** Pieces whose calls are worth following. */
+  chain?: number[];
+}
+
 export interface User {
   id: string;
   name: string;

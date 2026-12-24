@@ -53,6 +53,8 @@ const config: Config = {
           "radial-gradient(75% 70% at 100% 0%, rgba(84,140,255,.34), rgba(84,140,255,0) 70%), radial-gradient(60% 60% at 0% 100%, rgba(255,138,110,.22), rgba(255,138,110,0) 70%), radial-gradient(50% 50% at 45% 110%, rgba(214,96,140,.2), rgba(214,96,140,0) 70%)",
         "glow-reading":
           "radial-gradient(50% 50% at 85% 0%, rgba(84,140,255,.17), rgba(84,140,255,0) 70%), radial-gradient(60% 55% at 0% 100%, rgba(255,138,110,.12), rgba(255,138,110,0) 70%), radial-gradient(45% 45% at 60% 110%, rgba(214,96,140,.1), rgba(214,96,140,0) 70%)",
+        "glow-film":
+          "radial-gradient(60% 60% at 90% 0%, rgba(84,140,255,.16), transparent 70%), radial-gradient(50% 50% at 0% 100%, rgba(255,138,110,.1), transparent 70%)",
         "glow-main":
           "radial-gradient(70% 46% at 78% 0%, rgba(84,140,255,.16), rgba(84,140,255,0) 70%), radial-gradient(50% 34% at 0% 100%, rgba(255,138,110,.08), rgba(255,138,110,0) 70%)",
         "found-lines": "linear-gradient(90deg, rgba(140,200,255,.2), rgba(140,200,255,.06))",
@@ -61,7 +63,6 @@ const config: Config = {
         "card-coral": "radial-gradient(90% 90% at 100% 0%, rgba(255,138,110,.26), rgba(255,138,110,0) 70%)",
         "card-rose":  "radial-gradient(90% 90% at 100% 0%, rgba(214,96,140,.26), rgba(214,96,140,0) 70%)",
         "beam": "linear-gradient(180deg, rgba(140,200,255,0), rgba(140,200,255,.16))",
-        "sweep": "linear-gradient(90deg, rgba(84,140,255,0), rgba(84,140,255,.2) 50%, rgba(84,140,255,0))",
       },
       boxShadow: {
         "modal": "0 24px 48px rgba(0,0,0,0.5)",
@@ -74,7 +75,6 @@ const config: Config = {
         "pulse-soft":  "pulse-soft 2.5s ease-in-out infinite",
         "find-lines":  "find-lines 8s cubic-bezier(.6,0,.2,1) infinite",
         "say":         "say 8s ease-out infinite",
-        "sweep":       "sweep 2.8s ease-in-out infinite",
         /* The pictures of the search. Each one is over within the 1.2 s that a scene stays. */
         "appear":      "fade-in 0.25s ease-out both",
         "beam":        "beam 0.9s linear",
@@ -113,10 +113,6 @@ const config: Config = {
         "say": {
           "0%, 66%":   { opacity: "0", transform: "translateY(8px)" },
           "74%, 100%": { opacity: "1", transform: "none" },
-        },
-        "sweep": {
-          from: { transform: "translateX(-100%)" },
-          to:   { transform: "translateX(100%)" },
         },
         /* The beam is the lower edge of a layer that is as high as the stage. */
         "beam": {

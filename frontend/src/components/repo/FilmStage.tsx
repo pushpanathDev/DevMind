@@ -1,0 +1,73 @@
+import { useEffect, useRef, useState } from "react";
+import type { FilmInput, FilmPlayer, FilmView } from "@/lib/film/player";
+
+interface Props extends FilmInput {
+  /** The page uses it to replay a scene. Null until the film code is loaded. */
+  playerRef: React.RefObject<FilmPlayer | null>;
+  onView: (view: FilmView) => void;
+  /** The film code could not be loaded. */
+  onBroken: (broken: boolean) => void;
+}
+
+/** The canvas of the film with its counter and caption. The film code is loaded only here. */
+export function FilmStage({ data, status, openedLate, learned, playerRef, onView, onBroken }: Props) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** The player writes the number itself, because it changes with every picture. */
+  const counterRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<FilmInput>({ data, status, openedLate, learned });
+  const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const [caption, setCaption] = useState("");
+
+  useEffect(() => {
+    inputRef.current = { data, status, openedLate, learned };
+    playerRef.current?.update(inputRef.current);
+  }, [data, status, openedLate, learned, playerRef]);
+
+  useEffect(() => {
+    let left = false;
+    import("@/lib/film/player")
+      .then(({ FilmPlayer }) => {
+        if (left || !canvasRef.current || !counterRef.current) return;
+        playerRef.current = new FilmPlayer(canvasRef.current, counterRef.current, onView, setCaption);
+        playerRef.current.update(inputRef.current);
+      })
+      .catch(() => onBroken(true));
+    return () => {
+      left = true;
+      playerRef.current?.stop();
+      playerRef.current = null;
+    };
+  }, [playerRef, onView, onBroken]);
+
+  const handleDown = (event: React.PointerEvent<HTMLElement>) => {
+    dragRef.current = { x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleMove = (event: React.PointerEvent<HTMLElement>) => {
+    if (!dragRef.current) return;
+    playerRef.current?.turn(event.clientX - dragRef.current.x, event.clientY - dragRef.current.y);
+    dragRef.current = { x: event.clientX, y: event.clientY };
+  };
+
+  const handleUp = () => {
+    dragRef.current = null;
+  };
+
+  return (
+    <section
+      aria-label="Film of the code"
+      onPointerDown={handleDown}
+      onPointerMove={handleMove}
+      onPointerUp={handleUp}
+      onPointerCancel={handleUp}
+      className="relative -order-1 h-[60vh] min-w-0 cursor-grab touch-pan-y overflow-hidden bg-glow-film lg:order-none lg:h-auto"
+    >
+      <canvas ref={canvasRef} role="img" aria-label="Animated picture of the repository's code" className="absolute inset-0 h-full w-full" />
+      <div className="pointer-events-none absolute inset-x-[18px] bottom-[22px] flex flex-wrap items-baseline gap-x-3 lg:inset-x-7 lg:gap-3.5">
+        <strong ref={counterRef} className="text-[32px] font-semibold tabular-nums leading-[1.2] tracking-[-0.03em]" />
+        <span aria-live="polite" className="min-w-0 text-dm-text-2 [overflow-wrap:anywhere]">{caption}</span>
+      </div>
+    </section>
+  );
+}
