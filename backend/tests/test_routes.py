@@ -212,3 +212,27 @@ def test_startup_keeps_a_repo_that_still_has_chunks(client, status):
                          "Reason: Indexing was interrupted by a server restart.")
     assert new.status == "failed"
     assert new.error.startswith("Indexing was interrupted by a server restart.")
+
+
+def test_city_endpoint_gives_the_film_or_the_chunks(client, monkeypatch):
+    from app.services import film_service
+
+    monkeypatch.setattr(film_service, "_films", {})
+    monkeypatch.setattr(film_service, "_cities", {})
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: [])
+    assert client.get("/repos/r1/city").json() == {"files": []}
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: [
+        {"file_path": "a.py", "start_line": 1, "end_line": 2, "code": "def f():\n    pass"}])
+    assert client.get("/repos/r1/city").json() == {"files": [{"p": "a.py", "n": 2, "L": [[0, 8], [4, 4]]}]}
+    film_service._films["r1"] = {"files": [{"p": "b.py", "n": 1, "L": [[0, 5]]}]}
+    assert client.get("/repos/r1/city").json() == {"files": [{"p": "b.py", "n": 1, "L": [[0, 5]]}]}
+
+
+def test_city_endpoint_checks_login_and_owner(client, monkeypatch):
+    from app.services import film_service
+
+    monkeypatch.setattr(film_service, "_films", {"r2": {"files": [{"p": "a.py", "n": 1, "L": [[0, 5]]}]}})
+    assert client.get("/repos/r2/city").status_code == 403
+    assert client.get("/repos/nope/city").status_code == 404
+    app.dependency_overrides.pop(get_current_user)
+    assert client.get("/repos/r1/city").status_code == 401

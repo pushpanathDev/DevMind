@@ -267,3 +267,187 @@ def test_read_lines_preview_shows_the_first_lines(repo):
         _item(APP, 2, "    data = load()"), _item(APP, 3, "    return clean(data)"), _item(APP, 4, ""),
         _item(APP, 10, "def size(self):")]
     assert tools.read_lines("r", APP, 5, 9)[1] == []
+
+
+# ─── Scenes ────────────────────────────────────────────────────────────────────
+
+EMPTY = {"files": [], "pieces": []}
+
+
+def _piece(path, start, end, name, line, code):
+    return {"file": path, "start": start, "end": end, "name": name, "line": line, "code": code}
+
+
+def test_search_scene_lists_every_file_with_a_match_most_matches_first(repo, monkeypatch):
+    records = [
+        dict(RECORDS[0], file_path="b.py", end_line=3, code="hit\nhit\nhit"),
+        dict(RECORDS[0], file_path="a.py", end_line=2, code="hit\nno"),
+        dict(RECORDS[0], file_path="c.py", end_line=3, code="hit\n  hit\nhit"),
+        dict(RECORDS[0], file_path="c.py", start_line=3, end_line=4, code="hit\nhit"),     # overlaps line 3
+    ]
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
+    assert tools.scene("r", "search", {"text": "hit"}, []) == {"files": [
+        {"file": "c.py", "lines": [1, 2, 3, 4]}, {"file": "b.py", "lines": [1, 2, 3]},
+        {"file": "a.py", "lines": [1]}], "pieces": []}
+
+
+def test_search_scene_counts_all_matches_and_keeps_40_files_of_60_lines(repo, monkeypatch):
+    records = [dict(RECORDS[0], file_path="big.py", end_line=100, code="\n".join(["hit"] * 100))]
+    for number in range(45):
+        records.append(dict(RECORDS[0], file_path="f%02d.py" % number, end_line=1, code="hit"))
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
+    monkeypatch.setattr(hybrid, "retrieve", lambda *a, **k: [])
+    assert "137 more matches not shown" in tools.search("r", "hit")[0]         # the planner sees 8 of 145
+    scene = tools.scene("r", "search", {"text": "hit"}, [])
+    assert [f["file"] for f in scene["files"]][:3] == ["big.py", "f00.py", "f01.py"]
+    assert len(scene["files"]) == 40
+    assert scene["files"][0]["lines"] == list(range(1, 61))
+
+
+def _similar_records(monkeypatch, big_end=2):
+    big = _chunk(1)
+    big.end_line = big_end
+    big.code = "\n".join(["    line %d" % n for n in range(30)])
+    chunks = [big, _chunk(2)]
+    records = []
+    for c in chunks:
+        records.append({"id": c.id, "file_path": c.file_path, "start_line": c.start_line, "end_line": c.end_line,
+                        "symbol": c.symbol, "kind": "function", "chunk_type": "code", "code": c.code})
+    calls = []
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
+    monkeypatch.setattr(hybrid, "retrieve", lambda *a, **k: calls.append(1) or chunks)
+    return calls
+
+
+def test_search_scene_without_a_match_has_the_similar_code_and_looks_it_up_once(repo, monkeypatch):
+    calls = _similar_records(monkeypatch)
+    text, preview = tools.search("r", "tidy up")
+    scene = tools.scene("r", "search", {"text": "tidy up"}, preview)
+    assert len(calls) == 1                                   # the scene did not retrieve again
+    assert scene["files"] == [] and len(scene["pieces"]) == 2
+    first = scene["pieces"][0]
+    assert (first["file"], first["start"], first["end"], first["name"], first["line"]) == ("f1.py", 1, 2, "s1", None)
+    assert first["code"] == [[1, "    line 0"], [2, "    line 1"]]            # only lines 1-2 are in the file
+    assert scene["pieces"][1] == _piece("f2.py", 1, 2, "s2", None, [[1, "code 2"]])
+
+
+def test_search_scene_takes_at_most_12_lines_of_similar_code(repo, monkeypatch):
+    _similar_records(monkeypatch, big_end=40)
+    preview = [{"file": "f1.py", "line": 1, "text": "x"}]
+    code = tools.scene("r", "search", {"text": "tidy up"}, preview)["pieces"][0]["code"]
+    assert len(code) == 12 and code[11] == [12, "    line 11"]
+
+
+def test_find_symbol_scene_has_the_definitions(repo):
+    assert tools.scene("r", "find_symbol", {"text": "size"}, []) == {"files": [], "pieces": [
+        _piece(APP, 10, 11, "Box.size", None, [[10, "def size(self):"], [11, "    return 1"]])]}
+    scene = tools.scene("r", "find_symbol", {"text": "clean"}, [])
+    assert scene["pieces"] == [_piece(UTIL, 20, 21, "clean", None, [[20, "def clean(x):"], [21, "    return x"]])]
+
+
+def test_find_symbol_scene_takes_4_definitions_of_14_lines(repo, monkeypatch):
+    many = []
+    for number in range(6):
+        many.append(dict(RECORDS[3], id=str(number), file_path="f%d.py" % number, end_line=60,
+                         code="def clean(x):" + "\n    x += 1" * 40))
+    monkeypatch.setattr(symbol_lookup, "_load_records", lambda repo_id: many)
+    pieces = tools.scene("r", "find_symbol", {"text": "clean"}, [])["pieces"]
+    assert len(pieces) == 4 and len(pieces[0]["code"]) == 14 and pieces[0]["code"][13] == [33, "    x += 1"]
+
+
+def test_callers_of_scene_has_the_function_and_the_lines_of_each_call(repo):
+    scene = tools.scene("r", "callers_of", {"text": "clean"}, [])
+    assert scene["files"] == []
+    assert scene["pieces"][0] == _piece(UTIL, 20, 21, "clean", None, [[20, "def clean(x):"], [21, "    return x"]])
+    assert scene["pieces"][1] == _piece(                # the smaller chunk holds line 3
+        APP, 3, 4, "tail", 3, [[3, "    return clean(data)"], [4, ""]])
+    assert scene["pieces"][2] == _piece("tests/test_app.py", 7, 7, "test_run", 7, [])     # not in the chunks
+    assert len(scene["pieces"]) == 3
+
+
+def test_callers_of_scene_takes_4_callers_and_6_lines_from_the_call(repo, monkeypatch):
+    records = [dict(RECORDS[0], end_line=50, code="\n".join(["    line %d" % n for n in range(1, 51)]))]
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
+    many = []
+    for number in range(6):
+        many.append(_edge(APP, "run", "clean", UTIL, 10 + number))
+    monkeypatch.setattr(graph_service, "callers", lambda *a, **k: many)
+    pieces = tools.scene("r", "callers_of", {"text": "clean"}, [])["pieces"]
+    assert len(pieces) == 5                              # clean, then 4 of the 6 callers
+    assert pieces[1]["line"] == 10 and pieces[1]["code"] == [[n, "    line %d" % n] for n in range(10, 16)]
+    assert (pieces[1]["start"], pieces[1]["end"], pieces[1]["name"]) == (1, 50, "run")
+
+
+def test_callers_of_scene_without_the_chunk_uses_the_call_graph_name(repo, monkeypatch):
+    monkeypatch.setattr(graph_service, "callers", lambda *a, **k: [_edge(APP, "ghost", "clean", UTIL, 10)])
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: RECORDS[:1])
+    assert tools.scene("r", "callers_of", {"text": "clean"}, [])["pieces"][1] == _piece(APP, 10, 10, "ghost", 10, [])
+
+
+def test_callees_of_scene_has_the_function_and_the_functions_it_calls(repo):
+    scene = tools.scene("r", "callees_of", {"text": "run"}, [])
+    assert scene == {"files": [], "pieces": [
+        _piece(APP, 1, 4, "run", None, [[1, "def run():"], [2, "    data = load()"], [3, "    return clean(data)"],
+                                        [4, ""]]),
+        _piece(UTIL, 20, 21, "clean", None, [[20, "def clean(x):"], [21, "    return x"]])]}     # load is external
+
+
+def test_callees_of_scene_takes_4_functions_of_6_lines(repo, monkeypatch):
+    records = []
+    edges = []
+    for number in range(6):
+        records.append(dict(RECORDS[3], id=str(number), symbol="f%d" % number, code="def f():" + "\n    x = 1" * 9,
+                            end_line=29))
+        edges.append(_edge(APP, "run", "f%d" % number, UTIL, 2))
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
+    monkeypatch.setattr(graph_service, "callees", lambda *a, **k: edges)
+    pieces = tools.scene("r", "callees_of", {"text": "run"}, [])["pieces"]
+    assert [p["name"] for p in pieces] == ["run", "f0", "f1", "f2", "f3"]
+    assert len(pieces[1]["code"]) == 6 and pieces[1]["line"] is None
+
+
+def test_read_lines_scene_has_the_lines_read_and_the_function_around_them(repo):
+    assert tools.scene("r", "read_lines", {"path": APP, "line_start": 2, "line_end": 3}, []) == {"files": [], "pieces": [
+        _piece(APP, 2, 3, "run", None, [[2, "    data = load()"], [3, "    return clean(data)"]])]}
+    # Lines 5-9 are in no chunk: the piece goes from the first line that is there to the last.
+    piece = tools.scene("r", "read_lines", {"path": "./src\\app.py", "line_start": 3, "line_end": 40}, [])["pieces"][0]
+    assert (piece["start"], piece["end"], piece["name"]) == (3, 11, "tail")
+    assert piece["code"][-2:] == [[10, "def size(self):"], [11, "    return 1"]]
+
+
+def test_read_lines_scene_is_at_most_24_lines_and_80_are_read(repo, monkeypatch):
+    records = [dict(RECORDS[0], end_line=200, symbol="long", code="\n".join(["x"] * 200))]
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
+    piece = tools.scene("r", "read_lines", {"path": APP, "line_start": 1, "line_end": 200}, [])["pieces"][0]
+    assert (piece["start"], piece["end"], len(piece["code"])) == (1, 80, 24)
+
+
+@pytest.mark.parametrize("action,arguments", [
+    ("search", {"text": ""}),
+    ("find_symbol", {"text": "nothing_here"}),
+    ("callers_of", {"text": "nothing_here"}),
+    ("callers_of", {"text": "run"}),
+    ("callees_of", {"text": "nothing_here"}),
+    ("callees_of", {"text": "clean"}),
+    ("read_lines", {"path": "nope.py", "line_start": 1, "line_end": 5}),
+    ("read_lines", {"path": APP, "line_start": 5, "line_end": 9}),
+    ("read_lines", {"path": APP, "line_start": 9, "line_end": 5}),
+])
+def test_a_scene_without_a_result_is_empty(repo, action, arguments):
+    assert tools.scene("r", action, arguments, []) == EMPTY
+
+
+def test_scene_lines_keep_their_indent_and_stop_at_160_characters(repo, monkeypatch):
+    records = [dict(RECORDS[0], end_line=1, code="        " + "y" * 300)]
+    monkeypatch.setattr(chunk_store, "load_records", lambda repo_id: records)
+    code = tools.scene("r", "read_lines", {"path": APP, "line_start": 1, "line_end": 1}, [])["pieces"][0]["code"]
+    assert code == [[1, "        " + "y" * 152]]
+
+
+def test_a_scene_that_raises_is_logged_and_empty(repo, monkeypatch, caplog):
+    def broken(*args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(chunk_store, "load_records", broken)
+    assert tools.scene("r", "search", {"text": "clean"}, []) == EMPTY
+    assert "Scene failed for search" in caplog.text

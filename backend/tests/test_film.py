@@ -6,6 +6,7 @@ import pytest
 from app.domain import Chunk
 from app.ingestion import film
 from app.ingestion.walker import SourceFile
+from app.retrieval import chunk_store
 from app.services import film_service
 
 
@@ -254,6 +255,7 @@ def test_near_takes_the_most_called_from_other_groups_with_similar_functions():
 def films(monkeypatch):
     monkeypatch.setattr(film_service, "_films", {})
     monkeypatch.setattr(film_service, "_work", {})
+    monkeypatch.setattr(film_service, "_cities", {})
 
 
 def _source_file(tmp_path, name, text):
@@ -334,3 +336,83 @@ def test_the_film_of_at_most_five_repos_is_kept_oldest_out_first(films, tmp_path
     assert list(film_service._films) == ["r1", "r2", "r3", "r4", "r5"]
     film_service.forget("r3")
     assert film_service.get("r3") == {} and "r3" not in film_service._work
+
+
+# ── The city ─────────────────────────────────────────────────────────────────
+
+def _rec(path, start, end, code):
+    return {"file_path": path, "start_line": start, "end_line": end, "code": code}
+
+
+@pytest.fixture
+def stored(films, monkeypatch):
+    """stored.records is what the chunk store holds; stored.loads counts the loads."""
+    holder = type("Holder", (), {"records": [], "loads": 0})()
+
+    def load_records(repo_id):
+        holder.loads += 1
+        return holder.records
+
+    monkeypatch.setattr(chunk_store, "load_records", load_records)
+    return holder
+
+
+def test_the_city_is_the_film_when_it_is_in_memory(stored):
+    film_service._films["r"] = {"files": [{"p": "a.py", "n": 1, "L": [[0, 5]]}]}
+    assert film_service.city("r") == {"files": [{"p": "a.py", "n": 1, "L": [[0, 5]]}]}
+    assert stored.loads == 0
+
+
+def test_a_film_without_files_gives_the_city_from_the_chunks(stored):
+    film_service._films["r"] = {"pieces": []}
+    stored.records = [_rec("a.py", 1, 1, "x = 1")]
+    assert film_service.city("r") == {"files": [{"p": "a.py", "n": 1, "L": [[0, 5]]}]}
+
+
+def test_the_city_from_chunks_has_a_pair_per_line_and_zeros_for_gaps(stored):
+    stored.records = [
+        _rec("a.py", 1, 2, "def run():\n    return 1"),
+        _rec("a.py", 5, 6, "    x = 2\n\ty"),
+        _rec("b.py", 3, 3, "z"),
+    ]
+    assert film_service.city("r") == {"files": [
+        {"p": "a.py", "n": 6, "L": [[0, 10], [4, 8], [0, 0], [0, 0], [4, 5], [4, 1]]},
+        {"p": "b.py", "n": 3, "L": [[0, 0], [0, 0], [0, 1]]},
+    ]}
+
+
+def test_the_city_from_chunks_ends_at_the_last_line_of_any_chunk(stored):
+    stored.records = [
+        _rec("a.py", 1, 9, "class A:\n    ... [lines 2-8: inner definition, indexed separately]\n    pass"),
+        _rec("a.py", 2, 8, "    def f(self):\n        return 1"),      # a member inside the class chunk
+        _rec("a.py", 9, 10, "x\n"),                                   # the last line is blank
+    ]
+    row = film_service.city("r")["files"][0]
+    assert row["n"] == 10 and len(row["L"]) == 10 and row["L"][9] == [0, 0]
+    assert row["L"][0] == [0, 8] and row["L"][1] == [4, 12]
+
+
+def test_the_city_from_chunks_keeps_at_most_20000_lines(stored, monkeypatch):
+    monkeypatch.setattr(film, "MAX_LINES", 3)
+    stored.records = [_rec("a.py", 1, 6, "a\nb\nc\nd\ne\nf")]
+    assert film_service.city("r")["files"][0]["L"] == [[0, 1], [0, 0], [0, 1], [0, 0], [0, 1], [0, 0]]
+
+
+def test_a_repo_without_chunks_has_an_empty_city_that_is_not_kept(stored):
+    assert film_service.city("r") == {"files": []}
+    assert film_service._cities == {}
+
+
+def test_the_city_of_the_last_five_repos_is_kept_until_the_repo_is_indexed_again_or_deleted(stored):
+    stored.records = [_rec("a.py", 1, 1, "x")]
+    for number in range(6):
+        film_service.city("r%d" % number)
+    assert list(film_service._cities) == ["r1", "r2", "r3", "r4", "r5"]
+    loads = stored.loads
+    film_service.city("r5")
+    assert stored.loads == loads                                    # from memory
+    film_service.finish("r5")                                       # a re-index ends: its code may have changed
+    stored.records = [_rec("a.py", 1, 2, "x\ny")]
+    assert film_service.city("r5")["files"][0]["n"] == 2
+    film_service.forget("r4")                                       # a repo is deleted or re-indexed from the start
+    assert "r4" not in film_service._cities

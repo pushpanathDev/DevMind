@@ -222,14 +222,17 @@ def build_graph(repo_id: str, question: str, initial: list[RetrievedChunk], dead
         steps = state["steps"]
         call = state["call"]
         started = time.monotonic()
+        scene = {"files": [], "pieces": []}
         if _repeats(steps + [call]) > _repeats(steps):
             result, preview = "Not run: this call was already made. Choose a different one.", []
         else:
             tool = getattr(code_tools, call["action"])      # one of the names in PLANNER_FORMAT
             result, preview = tool(repo_id, *call["arguments"].values())
+            if on_step:
+                scene = code_tools.scene(repo_id, call["action"], call["arguments"], preview)
         step = dict(call, result=result, seconds=round(time.monotonic() - started, 2))
         if on_step:
-            on_step(dict(step, preview=preview))      # only for the user: not kept in the state
+            on_step(dict(step, preview=preview, scene=scene))      # only for the user: not kept in the state
         return {"steps": steps + [step]}
 
     def select(state: State) -> dict:

@@ -178,6 +178,12 @@ def get_repo_film(repo_id: str, current_user: User = Depends(get_current_user)) 
     return film_service.get(repo_id)
 
 
+@router.get("/repos/{repo_id}/city", tags=["repos"])
+def get_repo_city(repo_id: str, current_user: User = Depends(get_current_user)) -> dict:
+    _get_repo_or_404(repo_id, current_user.id)
+    return film_service.city(repo_id)
+
+
 @router.get("/repos/{repo_id}/main-parts", response_model=list[MainPartOut], tags=["repos"])
 def list_main_parts(repo_id: str, current_user: User = Depends(get_current_user)) -> list[dict]:
     _get_repo_or_404(repo_id, current_user.id)

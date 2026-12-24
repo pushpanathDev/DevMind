@@ -410,7 +410,7 @@ def _run_agent(repo_id: str, question: str, contexts: list[RetrievedChunk], on_s
 
 
 def _step_event(number: int, step: dict) -> dict:
-    """The event for one finished tool call: what was looked up, one line on what was found and a preview."""
+    """The event for one finished tool call: what was looked up, one line on what was found, a preview and a scene."""
     arguments = step["arguments"]
     if step["action"] == "read_lines":
         detail = f"{arguments['path']}:{arguments['line_start']}-{arguments['line_end']}"
@@ -427,7 +427,7 @@ def _step_event(number: int, step: dict) -> dict:
     return {
         "type": "agent_step", "number": number, "action": step["action"],
         "detail": detail[:_STEP_TEXT_CHARS], "found": found[:_STEP_TEXT_CHARS], "seconds": step["seconds"],
-        "preview": step["preview"],
+        "preview": step["preview"], "scene": step["scene"],
     }
 
 

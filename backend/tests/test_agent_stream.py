@@ -27,10 +27,12 @@ from app.services import conversation_service, graph_service, query_service
 
 QUESTION = "Who calls clean in util?"
 LINE = {"file": "src/util.py", "line": 22, "text": "def clean():"}
-SEARCH = {"action": "search", "arguments": {"text": "clean"}, "seconds": 0.12, "preview": [LINE],
+SCENE = {"files": [{"file": "src/util.py", "lines": [22]}], "pieces": []}
+SEARCH = {"action": "search", "arguments": {"text": "clean"}, "seconds": 0.12, "preview": [LINE], "scene": SCENE,
           "result": "EXACT MATCHES: 20\nsrc/util.py:22  def clean():\n\nCLOSEST BY MEANING:\nsecret code"}
 READ = {"action": "read_lines", "arguments": {"path": "src/util.py", "line_start": 20, "line_end": 40},
-        "seconds": 0.01, "preview": [], "result": "src/util.py:20-40\n20: def clean():\n21:     secret code"}
+        "seconds": 0.01, "preview": [], "scene": {"files": [], "pieces": []},
+        "result": "src/util.py:20-40\n20: def clean():\n21:     secret code"}
 
 
 def _chunk(path):
@@ -102,9 +104,9 @@ def test_agent_events_come_before_meta_and_the_answer(stream):
     events = stream.ask(_two_steps)
     assert _types(events) == ["agent_step", "agent_step", "agent_done", "meta", "token", "done"]
     assert events[0] == {"type": "agent_step", "number": 1, "action": "search", "detail": "clean",
-                         "found": "20 exact matches", "seconds": 0.12, "preview": [LINE]}
+                         "found": "20 exact matches", "seconds": 0.12, "preview": [LINE], "scene": SCENE}
     assert events[1] == {"type": "agent_step", "number": 2, "action": "read_lines", "detail": "src/util.py:20-40",
-                         "found": "src/util.py:20-40", "seconds": 0.01, "preview": []}
+                         "found": "src/util.py:20-40", "seconds": 0.01, "preview": [], "scene": {"files": [], "pieces": []}}
     assert (events[2]["stopped"], events[2]["steps"], events[2]["fallback"]) == ("done", 2, False)
     assert events[3]["contexts"][0]["file"] == "src/util.py"
     assert stream.answers == [{"contexts": [ADDED, FIRST], "deep": True}]
@@ -124,7 +126,8 @@ def test_found_is_one_short_line(action, result, found):
     arguments = {"text": "n" * 300}
     if action == "read_lines":
         arguments = {"path": "n" * 300, "line_start": 1, "line_end": 2}
-    step = {"action": action, "arguments": arguments, "result": result, "seconds": 0.1, "preview": []}
+    step = {"action": action, "arguments": arguments, "result": result, "seconds": 0.1, "preview": [],
+            "scene": SCENE}
     event = query_service._step_event(1, step)
     assert event["found"] == found
     assert event["detail"] == "n" * 120

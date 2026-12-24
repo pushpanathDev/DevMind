@@ -143,6 +143,41 @@ def test_the_preview_goes_to_the_user_only(run, monkeypatch):
         assert "preview text" not in user
 
 
+def test_the_scene_goes_to_the_user_only(run, monkeypatch):
+    seen = []
+    scene = {"files": [{"file": UTIL, "lines": [22]}], "pieces": []}
+    asked = []
+    monkeypatch.setattr(tools, "scene", lambda *args: asked.append(args) or scene)
+    run_agent = graph.run_agent
+    monkeypatch.setattr(graph, "run_agent", lambda *args: run_agent(*args, seen.append))
+    result, sent, _ = run([_next("search", "x"), _next("search", "x"), DONE, _picks(1)], _initial(1))
+    assert [seen[0]["scene"], seen[1]["scene"]] == [scene, {"files": [], "pieces": []}]      # the second is a repeat
+    assert asked == [("r", "search", {"text": "x"}, PREVIEW)]
+    assert "scene" not in result.steps[0] and "scene" not in result.steps[1]
+    for _, user, _ in sent:
+        assert "scene" not in user and UTIL + '", "lines"' not in user
+
+
+def test_a_scene_that_raises_does_not_stop_the_run(run, monkeypatch, caplog):
+    def broken(*args):
+        raise RuntimeError("boom")
+
+    seen = []
+    monkeypatch.setitem(tools._SCENES, "search", broken)
+    run_agent = graph.run_agent
+    monkeypatch.setattr(graph, "run_agent", lambda *args: run_agent(*args, seen.append))
+    result, _, _ = run([_next("search", "x"), DONE, _picks(1)], _initial(1))
+    assert seen[0]["scene"] == {"files": [], "pieces": []} and seen[0]["preview"] == PREVIEW
+    assert "Scene failed for search" in caplog.text
+    assert result.stopped == "done" and len(result.steps) == 1
+
+
+def test_a_run_without_a_listener_builds_no_scene(run, monkeypatch):
+    monkeypatch.setattr(tools, "scene", lambda *args: pytest.fail("a scene was built"))
+    result, _, _ = run([_next("search", "x"), DONE, _picks(1)], _initial(1))
+    assert result.stopped == "done"
+
+
 def test_no_step_returns_the_initial_chunks(run):
     initial = _initial(9)
     for reply, stopped in ((DONE, "done"), ("model_error", "model_error"), ("rate_limited", "rate_limited")):
