@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { getCodeHidden, getCodeShare, getFolderChoices, saveCodeHidden, saveCodeShare, saveFolderChoices } from "../src/lib/codeHidden.ts";
+import { getCodeHidden, getCodeShare, getFolderChoices, saveCodeHidden, saveCodeShare, saveFolderChoices } from "../src/lib/savedChoices.ts";
 import { buildFileTree } from "../src/lib/fileTree.ts";
 import { chooseSideView, firstSource } from "../src/lib/sources.ts";
 

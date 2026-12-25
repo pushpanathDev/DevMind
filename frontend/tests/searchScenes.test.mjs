@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { alignCode, BUSY_MS, chooseScene, SCENE_MS } from "../src/lib/searchScenes.ts";
+import { alignCode } from "../src/lib/codeColors.ts";
+import { BUSY_MS, chooseScene, SCENE_MS } from "../src/lib/searchScenes.ts";
 
 const LINE = { file: "a.py", line: 1, text: "x" };
 const PIECE = { file: "a.py", start: 1, end: 2, name: "run", line: null, code: [[1, "x"]] };
@@ -17,31 +18,31 @@ function answer(steps, content = "", streaming = true, contexts = []) {
 }
 
 test("Quick: the light waits for the sources, then their files are shown until the text comes", () => {
-  assert.deepEqual(chooseScene(answer([]), -1, 0), { step: -1, picture: "wait", open: true, wait: null, busy: false });
+  assert.deepEqual(chooseScene(answer([]), -1, 0), { step: -1, picture: "wait", open: true, nextInMs: null, busy: false });
   const found = chooseScene(answer([], "", true, [CHUNK]), -1, 5000);
-  assert.deepEqual(found, { step: -1, picture: "used", open: true, wait: null, busy: false });
+  assert.deepEqual(found, { step: -1, picture: "used", open: true, nextInMs: null, busy: false });
   assert.equal(chooseScene(answer([], "The", true, [CHUNK]), -1, 0).open, false);
 });
 
 test("slow agent: the first step comes at once, and each step stays until the next one is there", () => {
-  assert.equal(chooseScene(answer([step(1)]), -1, 0).wait, 0);
+  assert.equal(chooseScene(answer([step(1)]), -1, 0).nextInMs, 0);
   const slow = answer([step(1)]);
-  assert.deepEqual(chooseScene(slow, 0, 60_000), { step: 0, picture: "search", open: true, wait: null, busy: false });
-  assert.equal(chooseScene(answer([step(1), step(2)]), 0, 60_000).wait, 0);
+  assert.deepEqual(chooseScene(slow, 0, 60_000), { step: 0, picture: "search", open: true, nextInMs: null, busy: false });
+  assert.equal(chooseScene(answer([step(1), step(2)]), 0, 60_000).nextInMs, 0);
   // The sources arrive after the last step. They do not replace its picture.
   assert.equal(chooseScene(answer([step(1)], "", true, [CHUNK]), 0, 0).picture, "search");
 });
 
 test("a step stays 1.9 s when one other waits, and 1.1 s when more wait", () => {
   const two = answer([step(1), step(2)]);
-  assert.equal(chooseScene(two, 0, 300).wait, SCENE_MS - 300);
+  assert.equal(chooseScene(two, 0, 300).nextInMs, SCENE_MS - 300);
   assert.equal(chooseScene(two, 0, 300).busy, false);
   const three = answer([step(1), step(2), step(3)]);
-  assert.equal(chooseScene(three, 0, 300).wait, BUSY_MS - 300);
+  assert.equal(chooseScene(three, 0, 300).nextInMs, BUSY_MS - 300);
   assert.equal(chooseScene(three, 0, 300).busy, true);
-  assert.equal(chooseScene(three, 0, 1500).wait, 0);
-  assert.equal(chooseScene(three, 1, 0).wait, SCENE_MS);
-  assert.equal(chooseScene(three, 2, 0).wait, null);
+  assert.equal(chooseScene(three, 0, 1500).nextInMs, 0);
+  assert.equal(chooseScene(three, 1, 0).nextInMs, SCENE_MS);
+  assert.equal(chooseScene(three, 2, 0).nextInMs, null);
 });
 
 test("each kind of step has its picture", () => {
@@ -56,22 +57,22 @@ test("a step that found nothing keeps the picture calm", () => {
   const empty = { ...step(1, "find_symbol", { files: [], pieces: [] }), preview: [] };
   assert.equal(chooseScene(answer([empty]), 0, 0).picture, "nothing");
   assert.equal(chooseScene(answer([{ ...empty, scene: undefined }]), 0, 0).picture, "nothing");
-  // An older backend sends only the preview.
+  // Without a scene the preview counts.
   assert.equal(chooseScene(answer([{ ...step(1), scene: undefined }]), 0, 0).picture, "search");
 });
 
 test("the first text closes the block in the middle of a step, and no other step follows", () => {
   const early = answer([step(1), step(2), step(3)], "The");
-  assert.deepEqual(chooseScene(early, 0, 100), { step: 0, picture: "search", open: false, wait: null, busy: false });
+  assert.deepEqual(chooseScene(early, 0, 100), { step: 0, picture: "search", open: false, nextInMs: null, busy: false });
 });
 
 test("stop closes the block, before the first step and between two steps", () => {
   const stopped = answer([step(1), step(2)], "", false);
-  assert.deepEqual(chooseScene(stopped, 0, 100), { step: 0, picture: "search", open: false, wait: null, busy: false });
-  assert.deepEqual(chooseScene(answer([], "", false), -1, 0), { step: -1, picture: "wait", open: false, wait: null, busy: false });
+  assert.deepEqual(chooseScene(stopped, 0, 100), { step: 0, picture: "search", open: false, nextInMs: null, busy: false });
+  assert.deepEqual(chooseScene(answer([], "", false), -1, 0), { step: -1, picture: "wait", open: false, nextInMs: null, busy: false });
 });
 function align(...texts) {
-  return alignCode(texts.map((text) => ({ ...LINE, text })));
+  return alignCode(texts);
 }
 
 test("code loses the indentation that its lines share", () => {

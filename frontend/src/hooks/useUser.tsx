@@ -24,29 +24,28 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   // A reply that arrives after a newer sign-in or sign-out is ignored.
   const loadRef = useRef(0);
 
-  const loadUser = () => {
+  const loadUser = async () => {
     const loadId = ++loadRef.current;
     setLoading(true);
-    fetchCurrentUser()
-      .then((currentUser) => {
-        if (loadId === loadRef.current) setUser(currentUser ?? null);
-      })
-      .catch(() => {
-        if (loadId === loadRef.current) setUser(null);
-      })
-      .finally(() => {
-        if (loadId === loadRef.current) setLoading(false);
-      });
+    let current: User | null = null;
+    try {
+      current = (await fetchCurrentUser()) ?? null;
+    } catch {
+      // Not signed in, or the server is away.
+    }
+    if (loadId !== loadRef.current) return;
+    setUser(current);
+    setLoading(false);
   };
 
   useEffect(() => {
-    if (isAuthenticated()) loadUser();
+    if (isAuthenticated()) void loadUser();
     else setLoading(false);
   }, []);
 
   const signIn = (token: string) => {
     setToken(token);
-    loadUser();
+    void loadUser();
   };
 
   const signOut = () => {

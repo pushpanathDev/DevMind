@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { listRepos } from "@/lib/api";
@@ -36,19 +36,31 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     return () => { cancelled = true; };
   }, []);
 
-  const filtered = repos.filter((r) => !query || r.name.toLowerCase().includes(query.toLowerCase()) || r.git_url.toLowerCase().includes(query.toLowerCase()));
+  const wanted = query.toLowerCase();
+  const filtered = repos.filter((repo) =>
+    repo.name.toLowerCase().includes(wanted) || repo.git_url.toLowerCase().includes(wanted),
+  );
 
   let emptyText = `No results for "${query}"`;
   if (status === "loading") emptyText = "Loading your repositories";
   else if (status === "failed") emptyText = "Could not load your repositories.";
   else if (repos.length === 0) emptyText = "No repositories yet";
 
-  const navigate = useCallback((repo: Repo) => { router.push(`/repos/${repo.id}`); onClose(); }, [router, onClose]);
+  const navigate = (repo: Repo) => {
+    router.push(`/repos/${repo.id}`);
+    onClose();
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(a + 1, filtered.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
-    else if (e.key === "Enter" && filtered[active]) navigate(filtered[active]);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((row) => Math.min(row + 1, filtered.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((row) => Math.max(row - 1, 0));
+    } else if (e.key === "Enter" && filtered[active]) {
+      navigate(filtered[active]);
+    }
   };
 
   return (

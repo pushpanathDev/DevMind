@@ -45,7 +45,11 @@ function tidy(folder: Folder, main: string | null): Folder {
     }
     folders.push(tidy(child, main));
   }
-  folders.sort((a, b) => Number(leadsTo(b.path, main)) - Number(leadsTo(a.path, main)) || a.name.localeCompare(b.name));
+  folders.sort((a, b) => {
+    const aLeads = leadsTo(a.path, main);
+    if (aLeads !== leadsTo(b.path, main)) return aLeads ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
   return { ...folder, folders };
 }
 

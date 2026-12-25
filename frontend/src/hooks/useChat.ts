@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, conversationQueryStream, createConversation, queryStream } from "@/lib/api";
-import { countdownStep, emptyAnswer, planRetry } from "@/lib/chatMessages";
+import { ApiError, createConversation, streamAnswer } from "@/lib/api";
+import { applyEvent, countdownStep, emptyAnswer, planRetry, toChatMessages } from "@/lib/chatMessages";
 import {
   createStreamWatchdog,
   STREAM_DEADLINE_MS,
@@ -19,92 +19,12 @@ interface Options {
   repoId: string;
   /** Set when resuming an existing conversation from the sidebar. */
   conversationId?: string;
-  /** Saved messages of that conversation. */
+  /** Saved messages of that conversation. Only the first value counts: another conversation gets a new Chat. */
   loadedConversation?: ConversationWithMessages;
   /** Called when the first question has created a conversation. */
   onConversationCreated: (conversation: ConversationOut) => void;
   /** Called after a question and its answer are saved. */
   onMessagesSaved: () => void;
-}
-
-function toChatMessages(conversation: ConversationWithMessages): ChatMessage[] {
-  const saved = conversation.messages;
-  return saved.map((m, index) => ({
-    id: m.id,
-    role: m.role,
-    content: m.content,
-    citations: m.citations,
-    contexts: m.contexts ?? [],
-    confidence: m.confidence ?? null,
-    confidence_label: m.confidence_label ?? null,
-    streaming: false,
-    interrupted: m.interrupted ?? false,
-    step_count: m.step_count ?? null,
-    // A question that no answer follows.
-    responseInterrupted:
-      m.role === "user" && (!saved[index + 1] || saved[index + 1].role === "user"),
-    timestamp: new Date(m.created_at),
-  }));
-}
-
-/** The message after one stream event. */
-function applyEvent(msg: ChatMessage, evt: QueryStreamEvent): ChatMessage {
-  switch (evt.type) {
-    case "meta":
-      return {
-        ...msg,
-        citations: evt.citations ?? [],
-        contexts: evt.contexts ?? [],
-        confidence: evt.confidence ?? null,
-        confidence_label: evt.confidence_label ?? null,
-        rewritten_queries: evt.rewritten_queries ?? [],
-      };
-    case "meta_update":
-      return {
-        ...msg,
-        confidence: evt.confidence ?? null,
-        confidence_label: evt.confidence_label ?? null,
-      };
-    case "agent_step": {
-      const step = {
-        number: evt.number ?? 0,
-        action: evt.action ?? "",
-        detail: evt.detail ?? "",
-        found: evt.found ?? "",
-        seconds: evt.seconds ?? 0,
-        preview: evt.preview,
-        scene: evt.scene,
-      };
-      return { ...msg, agent_steps: [...(msg.agent_steps ?? []), step] };
-    }
-    case "agent_done":
-      return {
-        ...msg,
-        agent_result: {
-          stopped: evt.stopped ?? "",
-          steps: evt.steps ?? 0,
-          seconds: evt.seconds ?? 0,
-          fallback: evt.fallback ?? false,
-        },
-      };
-    case "token":
-      return { ...msg, content: msg.content + (evt.text ?? "") };
-    case "replace":
-      // Same answer with model citation markers turned into [file:start-end].
-      return { ...msg, content: evt.text ?? msg.content, replaced: true };
-    case "rate_limit":
-      return {
-        ...msg,
-        role: "rate_limit",
-        content: evt.content ?? "Rate limited",
-        retry_after: evt.retry_after ?? 60,
-        streaming: false,
-      };
-    case "done":
-      return { ...msg, streaming: false };
-    default:
-      return msg;
-  }
 }
 
 export function useChat({
@@ -122,13 +42,6 @@ export function useChat({
   const [rateLimitWaits, setRateLimitWaits] = useState<Record<string, number>>({});
   const conversationIdRef = useRef<string | null>(conversationId ?? null);
   const streamRef = useRef<{ answerId: string; controller: AbortController } | null>(null);
-
-  // Show the loaded conversation when it arrives or changes after mount.
-  useEffect(() => {
-    if (!loadedConversation) return;
-    setMessages(toChatMessages(loadedConversation));
-    conversationIdRef.current = loadedConversation.id;
-  }, [loadedConversation, conversationId]);
 
   const counting = Object.values(rateLimitWaits).some((seconds) => seconds > 0);
   useEffect(() => {
@@ -175,7 +88,7 @@ export function useChat({
     }
   };
 
-  const streamAnswer = async (question: string, answerId: string, mode: ConversationMode, retry: boolean) => {
+  const runAnswer = async (question: string, answerId: string, mode: ConversationMode, retry: boolean) => {
     streamRef.current?.controller.abort();
     const controller = new AbortController();
     streamRef.current = { answerId, controller };
@@ -215,10 +128,9 @@ export function useChat({
     };
     try {
       const created = await ensureConversation(question, mode);
-      const savedId = conversationIdRef.current;
-      const stream = savedId
-        ? conversationQueryStream(repoId, savedId, question, handleEvent, controller.signal, { mode, retry })
-        : queryStream(repoId, question, handleEvent, controller.signal, { mode, retry });
+      const stream = streamAnswer(
+        repoId, conversationIdRef.current, question, mode, retry, handleEvent, controller.signal,
+      );
       // The request starts before the page switches to the new conversation.
       if (created) onConversationCreated(created);
       await stream;
@@ -241,7 +153,7 @@ export function useChat({
     if (!question || loading) return;
     const answerId = crypto.randomUUID();
     showQuestion(question, answerId);
-    void streamAnswer(question, answerId, mode, false);
+    void runAnswer(question, answerId, mode, false);
   };
 
   /** Ask a question again. The new answer takes the place of the old one. */
@@ -250,7 +162,7 @@ export function useChat({
     const plan = planRetry(messages, messageId, crypto.randomUUID());
     if (!plan || !plan.question.trim()) return;
     setMessages(plan.messages);
-    void streamAnswer(plan.question.trim(), plan.answerId, mode, true);
+    void runAnswer(plan.question.trim(), plan.answerId, mode, true);
   };
 
   /** Stop the running answer and keep the text that has arrived. */

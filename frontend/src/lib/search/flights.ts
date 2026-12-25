@@ -68,7 +68,7 @@ export class CitationFlights {
     copy.remove();
   }
 
-  /** Both ends are read again for every picture, because the text around them moves. */
+  /** Both ends are read again for every frame, because the text around them moves. */
   private frame = (now: number) => {
     this.frameId = 0;
     const from = this.stack!.getBoundingClientRect();

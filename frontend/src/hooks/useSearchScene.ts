@@ -8,9 +8,9 @@ export function useSearchScene(answer: ChatMessage): Scene {
 
   // The timer is cleared when the answer changes, ends or leaves the page.
   useEffect(() => {
-    const { wait } = chooseScene(answer, shown.step, performance.now() - shown.since);
-    if (wait === null) return;
-    const timer = setTimeout(() => setShown({ step: shown.step + 1, since: performance.now() }), wait);
+    const { nextInMs } = chooseScene(answer, shown.step, performance.now() - shown.since);
+    if (nextInMs === null) return;
+    const timer = setTimeout(() => setShown({ step: shown.step + 1, since: performance.now() }), nextInMs);
     return () => clearTimeout(timer);
   }, [answer, shown]);
 

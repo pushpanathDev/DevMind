@@ -66,7 +66,7 @@ export class FilmPlayer implements Film {
   /** Where every line is now, and where it was when the scene started. */
   private now = blankMarks(0);
   private from = blankMarks(0);
-  /** The lines of each colour, collected for every picture. */
+  /** The lines of each colour, collected for every frame. */
   private buckets: Int32Array[] = [];
   private readonly used = new Int32Array(COLORS.length);
 
@@ -79,7 +79,7 @@ export class FilmPlayer implements Film {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly counter: HTMLElement,
-    /** Takes the number of a scene and how far it is, 0 to 1, with every picture. */
+    /** Takes the number of a scene and how far it is, 0 to 1, with every frame. */
     private readonly onStep: (scene: number, count: string, fill: number) => void,
     private readonly onView: (view: FilmView) => void,
     private readonly onCaption: (caption: string) => void,
@@ -98,7 +98,7 @@ export class FilmPlayer implements Film {
     return this.input.learned;
   }
 
-  /** Takes over what the page knows. The next picture shows it. */
+  /** Takes over what the page knows. The next frame shows it. */
   update(input: FilmInput) {
     this.input = input;
     this.wake();
@@ -137,7 +137,7 @@ export class FilmPlayer implements Film {
     this.wake();
   };
 
-  /** Asks for the next picture, if none is coming. */
+  /** Asks for the next frame, if none is coming. */
   private wake() {
     if (this.frameId || document.hidden) return;
     this.frameId = requestAnimationFrame(this.frame);
@@ -243,7 +243,7 @@ export class FilmPlayer implements Film {
     this.canvas.height = clientHeight * sharp;
     this.g.setTransform(sharp, 0, 0, sharp, 0, 0);
     this.buildScenes();
-    // A new size clears the canvas, so the picture is drawn before it is shown.
+    // A new size clears the canvas, so the frame is drawn before it is shown.
     this.draw();
     this.wake();
   }

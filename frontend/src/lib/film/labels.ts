@@ -32,7 +32,7 @@ export function drawLabels(film: Film, labels: Label[], alpha: number) {
   g.globalAlpha = 1;
 }
 
-/** Where the names of one example stood in the last picture, so that they glide. */
+/** Where the names of one example stood in the last frame, so that they glide. */
 export interface NameMemory {
   first: Piece | null;
   y: Map<Piece, number>;

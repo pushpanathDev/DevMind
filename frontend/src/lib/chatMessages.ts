@@ -1,4 +1,4 @@
-import type { ChatMessage } from "./types";
+import type { ChatMessage, ConversationWithMessages, QueryStreamEvent } from "./types";
 
 /** An answer that is waiting for its first token. */
 export function emptyAnswer(id: string): ChatMessage {
@@ -6,15 +6,85 @@ export function emptyAnswer(id: string): ChatMessage {
     id,
     role: "assistant",
     content: "",
-    citations: [],
     contexts: [],
-    confidence: null,
     rewritten_queries: [],
     agent_steps: [],
     streaming: true,
     interrupted: false,
     timestamp: new Date(),
   };
+}
+
+/** The saved messages of a conversation as the page shows them. */
+export function toChatMessages(conversation: ConversationWithMessages): ChatMessage[] {
+  return conversation.messages.map((m) => ({
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    contexts: m.contexts ?? [],
+    confidence_label: m.confidence_label ?? null,
+    streaming: false,
+    interrupted: m.interrupted ?? false,
+    step_count: m.step_count ?? null,
+    timestamp: new Date(m.created_at),
+  }));
+}
+
+/** The message after one stream event. */
+export function applyEvent(msg: ChatMessage, evt: QueryStreamEvent): ChatMessage {
+  switch (evt.type) {
+    case "meta":
+      return {
+        ...msg,
+        contexts: evt.contexts ?? [],
+        confidence_label: evt.confidence_label ?? null,
+        rewritten_queries: evt.rewritten_queries ?? [],
+      };
+    case "meta_update":
+      return {
+        ...msg,
+        confidence_label: evt.confidence_label ?? null,
+      };
+    case "agent_step": {
+      const step = {
+        number: evt.number ?? 0,
+        action: evt.action ?? "",
+        detail: evt.detail ?? "",
+        found: evt.found ?? "",
+        seconds: evt.seconds ?? 0,
+        preview: evt.preview,
+        scene: evt.scene,
+      };
+      return { ...msg, agent_steps: [...(msg.agent_steps ?? []), step] };
+    }
+    case "agent_done":
+      return {
+        ...msg,
+        agent_result: {
+          stopped: evt.stopped ?? "",
+          steps: evt.steps ?? 0,
+          seconds: evt.seconds ?? 0,
+          fallback: evt.fallback ?? false,
+        },
+      };
+    case "token":
+      return { ...msg, content: msg.content + (evt.text ?? "") };
+    case "replace":
+      // Same answer with model citation markers turned into [file:start-end].
+      return { ...msg, content: evt.text ?? msg.content, replaced: true };
+    case "rate_limit":
+      return {
+        ...msg,
+        role: "rate_limit",
+        content: evt.content ?? "Rate limited",
+        retry_after: evt.retry_after ?? 60,
+        streaming: false,
+      };
+    case "done":
+      return { ...msg, streaming: false };
+    default:
+      return msg;
+  }
 }
 
 /** A question and its answer. The answer is null when none was saved. */

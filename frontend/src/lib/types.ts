@@ -25,18 +25,23 @@ export interface RepoFile {
   symbol_count: number;
 }
 
-/** A function or class in the film: its file and lines. v, o and g are known only after the embed step. */
+/** A function or class in the film. v, o and g are known only after the embed step. */
 export interface FilmPieceData {
+  /** Its file, as the place in the list of files. */
   f: number;
-  /** First and last line, counted from 1. */
+  /** First line, counted from 1. */
   s: number;
+  /** Last line. */
   e: number;
+  /** Name. */
   n: string;
-  /** "c" for a class. */
+  /** Kind: "c" for a class. */
   k: string;
-  /** Direction by meaning, place on the globe and group. */
+  /** Direction by meaning. */
   v?: [number, number, number];
+  /** Place on the globe. */
   o?: [number, number, number];
+  /** Number of the group with a similar meaning. */
   g?: number;
 }
 
@@ -46,10 +51,13 @@ export interface MainPart {
   symbol: string;
 }
 
-/** A file as a building: path, number of lines, and [indent, length] of every line. */
+/** A file as a building. */
 export interface CityFile {
+  /** Path. */
   p: string;
+  /** Number of lines. */
   n: number;
+  /** [indent, length] of every line. */
   L: [number, number][];
 }
 
@@ -76,13 +84,6 @@ export interface User {
 
 // ---------- Query ----------
 
-export interface Citation {
-  file: string;
-  start_line: number;
-  end_line: number;
-  symbol: string;
-}
-
 export interface ContextChunk {
   file: string;
   start_line: number;
@@ -90,13 +91,13 @@ export interface ContextChunk {
   language: string;
   symbol: string;
   kind: string;
-  chunk_type?: "code" | "documentation" | "config" | "generated" | string;
+  chunk_type?: string;
   code: string;
   score: number;
   sources: string[];
 }
 
-// ---------- Phase 2 W4: Conversations ----------
+// ---------- Conversations ----------
 
 export type ConversationMode = "rag" | "agent";
 
@@ -115,9 +116,7 @@ export interface ConvMessageOut {
   conversation_id: string;
   role: "user" | "assistant";
   content: string;
-  citations: Citation[];
   contexts?: ContextChunk[];
-  confidence?: number | null;
   confidence_label?: string | null;
   interrupted?: boolean;
   step_count?: number | null;
@@ -128,7 +127,7 @@ export interface ConversationWithMessages extends ConversationOut {
   messages: ConvMessageOut[];
 }
 
-// ---------- Phase 2 W3: Query streaming ----------
+// ---------- Events of an answer ----------
 
 /** One line that a step found. For callers and calls, text is the name of the function. */
 export interface PreviewLine {
@@ -169,7 +168,7 @@ export interface AgentStep {
   seconds: number;
   /** At most 7 lines; empty when nothing was found or the call was a repeat. */
   preview?: PreviewLine[];
-  /** Missing with an older backend. */
+  /** Both lists are empty when the backend could not build it. */
   scene?: StepScene;
 }
 
@@ -183,7 +182,7 @@ export interface AgentResult {
 
 export type QueryStreamEventType =
   | "meta"
-  | "meta_update" // confidence and label replaced after the answer (null hides the badge)
+  | "meta_update" // confidence label replaced after the answer (null hides the badge)
   | "token"
   | "replace" // full answer text with citations fixed, sent once after the last token
   | "status"
@@ -195,20 +194,15 @@ export type QueryStreamEventType =
 
 export interface QueryStreamEvent extends Partial<AgentStep>, Partial<AgentResult> {
   type: QueryStreamEventType;
-  /** Emitted once before tokens start — contains citations + full context chunks */
-  citations?: Citation[];
   contexts?: ContextChunk[];
-  confidence?: number | null;
   confidence_label?: string | null;
   rewritten_queries?: string[];
-  /** Emitted for each LLM output token */
+  /** The next part of the answer, or with replace the whole answer. */
   text?: string;
-  /** Emitted on server-side error */
+  /** The message of an error or a rate limit. */
   content?: string;
-  /** Emitted when Groq rate limit is hit — seconds until retry is allowed */
+  /** Seconds until a retry is allowed after a rate limit. */
   retry_after?: number;
-  code_chunks_found?: boolean;
-  retrieval_signal?: string;
 }
 
 // ---------- UI state ----------
@@ -219,14 +213,12 @@ export interface ChatMessage {
   id: string;
   role: MessageRole;
   content: string;
-  citations?: Citation[];
   contexts?: ContextChunk[];
-  /** Phase 2 W3: true while the RAG stream is actively receiving tokens */
+  /** True while the answer is still arriving. */
   streaming?: boolean;
   /** The text has been replaced by its final version */
   replaced?: boolean;
-  /** Best rerank score [0..1]; null for overviews and refusals */
-  confidence?: number | null;
+  /** Null for overviews and refusals */
   confidence_label?: string | null;
   /** follow-up question rewritten from chat history */
   rewritten_queries?: string[];
@@ -238,8 +230,6 @@ export interface ChatMessage {
   step_count?: number | null;
   /** Rate limit — seconds until Groq allows a retry */
   retry_after?: number;
-  /** The conversation ended before an assistant response was saved. */
-  responseInterrupted?: boolean;
   /** The saved assistant response was interrupted before completion. */
   interrupted?: boolean;
   timestamp: Date;

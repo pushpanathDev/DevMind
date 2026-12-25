@@ -25,17 +25,17 @@ export function SearchStage({ answer, scene, city }: Props) {
   }, [picture, step, contexts, city, busy]);
 
   useEffect(() => {
-    let left = false;
+    let cancelled = false;
     import("@/lib/search/player")
       .then(({ SearchPlayer }) => {
-        if (left || !canvasRef.current || !inputRef.current) return;
+        if (cancelled || !canvasRef.current || !inputRef.current) return;
         playerRef.current = new SearchPlayer(canvasRef.current);
         playerRef.current.update(inputRef.current);
       })
       // Without the animation the title row still tells what happens.
       .catch(() => {});
     return () => {
-      left = true;
+      cancelled = true;
       playerRef.current?.stop();
       playerRef.current = null;
     };

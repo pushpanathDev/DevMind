@@ -6,7 +6,7 @@ import type { Repo } from "@/lib/types";
 const ACTIVE_POLL_MS = 4_000;
 const IDLE_POLL_MS = 30_000;
 const SLOW_AFTER_MS = 3_000;
-/** A deleted card collapses this long before the server has answered. */
+/** The card needs this long to fade out, so it stays in the list until then. The same as in RepoCard. */
 const COLLAPSE_MS = 250;
 const MESSAGE_MS = 6_000;
 

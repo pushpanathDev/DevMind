@@ -20,7 +20,7 @@ import type {
   RepoFile,
   User,
 } from "./types";
-import { clearToken, getAuthHeader } from "./auth";
+import { clearToken, getToken } from "./auth";
 
 const BASE = "/api";
 const STREAM_BASE =
@@ -36,22 +36,23 @@ export class ApiError extends Error {
   }
 }
 
-async function fetchWithAuth(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const headers = new Headers(init?.headers);
-  for (const [name, value] of Object.entries(getAuthHeader())) {
-    headers.set(name, value);
-  }
+/** The reason the server gives, or the status when there is none. */
+async function readError(res: Response): Promise<ApiError> {
+  const body = await res.json().catch(() => null);
+  return new ApiError(res.status, body?.detail ?? `HTTP ${res.status}`);
+}
 
-  const res = await fetch(input, { ...init, headers });
+/** Sends the login token along. When the login has expired, the login page opens. */
+async function fetchWithAuth(url: string, init: RequestInit): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const res = await fetch(url, { ...init, headers });
   if (res.status === 401) {
     clearToken();
-    if (
-      typeof window !== "undefined" &&
-      window.location.pathname !== "/login" &&
-      window.location.pathname !== "/auth/callback"
-    ) {
-      window.location.href = "/login";
-    }
+    const page = window.location.pathname;
+    if (page !== "/login" && page !== "/auth/callback") window.location.href = "/login";
   }
   return res;
 }
@@ -59,21 +60,12 @@ async function fetchWithAuth(input: RequestInfo | URL, init?: RequestInit): Prom
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetchWithAuth(`${BASE}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: { "Content-Type": "application/json" },
   });
 
   if (res.status === 401) return undefined as T;
 
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const body = await res.json();
-      detail = body?.detail ?? detail;
-    } catch {
-      /* ignore parse error */
-    }
-    throw new ApiError(res.status, detail);
-  }
+  if (!res.ok) throw await readError(res);
 
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -142,7 +134,7 @@ export const getRepoFilm = (id: string, signal: AbortSignal) =>
 export async function streamRepoStatus(
   repoId: string,
   onEvent: (event: Record<string, unknown>) => void,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<void> {
   const res = await fetchWithAuth(`${STREAM_BASE}/repos/${repoId}/stream`, {
     method: "GET",
@@ -150,13 +142,7 @@ export async function streamRepoStatus(
     signal,
   });
 
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new ApiError(
-      res.status,
-      (body as Record<string, string>)?.detail ?? `HTTP ${res.status}`,
-    );
-  }
+  if (!res.ok) throw await readError(res);
 
   for await (const evt of readSSEStream(res)) {
     onEvent(evt as Record<string, unknown>);
@@ -175,12 +161,12 @@ export const deleteRepo = (id: string) =>
 export const reindexRepo = (id: string) =>
   request<Repo>(`/repos/${id}/reindex`, { method: "POST" });
 
-// ---------- Conversations (Phase 2 W4) ----------
+// ---------- Conversations ----------
 
 export async function createConversation(
   repoId: string,
-  title: string = "New Conversation",
-  mode: ConversationMode = "rag",
+  title: string,
+  mode: ConversationMode,
 ): Promise<ConversationOut> {
   return request<ConversationOut>(`/repos/${repoId}/conversations`, {
     method: "POST",
@@ -211,71 +197,37 @@ export async function deleteConversation(repoId: string, convId: string): Promis
   await request<void>(`/repos/${repoId}/conversations/${convId}`, { method: "DELETE" });
 }
 
-/** mode: "rag" or "agent". retry: the question is asked again and is not saved twice. */
-interface StreamOptions {
-  mode?: ConversationMode;
-  retry?: boolean;
-}
-
-/** Stream RAG answer inside a conversation (persists both turns in DB). */
-export async function conversationQueryStream(
-  repoId: string,
-  convId: string,
-  question: string,
-  onEvent: (evt: QueryStreamEvent) => void,
-  signal?: AbortSignal,
-  options: StreamOptions = {},
-): Promise<void> {
-  const res = await fetchWithAuth(`${STREAM_BASE}/repos/${repoId}/conversations/${convId}/query/stream`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, mode: options.mode, retry: options.retry }),
-    signal,
-  });
-  if (res.status === 401) return;
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, (body as Record<string, string>)?.detail ?? `HTTP ${res.status}`);
-  }
-  for await (const raw of readSSEStream(res)) {
-    const evt = raw as QueryStreamEvent;
-    onEvent(evt);
-    if (evt.type === "done") return;
-  }
-}
-
-// ---------- Streaming RAG query (Phase 2 W3) ----------
+// ---------- Questions ----------
 
 /**
- * Streams tokens from POST /repos/:id/query/stream.
+ * Asks a question and reads the answer event by event. Without a conversation nothing is saved.
+ * retry: the question is asked again and is not saved twice.
  *
- * Events arrive in this order:
- *   1. {"type":"meta", citations, contexts}   — one-time, before first token
- *   2. {"type":"token", text}                 — one per LLM output token
- *   3. {"type":"done"}                        — stream end
+ * Events arrive in this order: status (while waiting), agent_step and agent_done (agent only),
+ * meta, token, replace, meta_update, done; or error / rate_limit, then done.
  *
- * Uses fetch + ReadableStream (not EventSource — POST-only endpoint).
+ * Uses fetch and not EventSource, because EventSource cannot send a POST.
  */
-export async function queryStream(
-  id: string,
+export async function streamAnswer(
+  repoId: string,
+  conversationId: string | null,
   question: string,
+  mode: ConversationMode,
+  retry: boolean,
   onEvent: (evt: QueryStreamEvent) => void,
-  signal?: AbortSignal,
-  options: StreamOptions = {},
+  signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetchWithAuth(`${STREAM_BASE}/repos/${id}/query/stream`, {
+  let path = `/repos/${repoId}/query/stream`;
+  if (conversationId) path = `/repos/${repoId}/conversations/${conversationId}/query/stream`;
+  const res = await fetchWithAuth(`${STREAM_BASE}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, mode: options.mode, retry: options.retry }),
+    body: JSON.stringify({ question, mode, retry }),
     signal,
   });
 
   if (res.status === 401) return;
-
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, (body as Record<string, string>)?.detail ?? `HTTP ${res.status}`);
-  }
+  if (!res.ok) throw await readError(res);
 
   for await (const raw of readSSEStream(res)) {
     const evt = raw as QueryStreamEvent;

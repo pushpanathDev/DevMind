@@ -42,8 +42,7 @@ export function Composer({ ref, placeholder, suggestions, rows, mode, loading, o
 
   // The next suggestion fades in after a short fade out. It stays still while the reader types,
   // and for a reader who wants less motion.
-  const suggestionKey = suggestions ? suggestions.join("|") : "";
-  const still = focused || text !== "" || suggestionKey === "";
+  const still = focused || text !== "" || !suggestions;
   useEffect(() => {
     setSuggestion(0);
     setFading(false);
@@ -62,8 +61,7 @@ export function Composer({ ref, placeholder, suggestions, rows, mode, loading, o
       clearInterval(timer);
       clearTimeout(swap);
     };
-    // The key stands for the list.
-  }, [suggestionKey, still]);
+  }, [suggestions, still]);
 
   const shownPlaceholder = suggestions && suggestions.length > 0 ? `Try: ${suggestions[suggestion % suggestions.length]}` : placeholder;
 

@@ -72,11 +72,11 @@ function firstName(file: RepoFile): string | null {
  * Null when there are no fitting names.
  */
 export function chooseNames(files: RepoFile[], main: string | null, parts: MainPart[] = []): StarterNames | null {
-  for (const part of parts) {
-    const first = parts[0];
-    if (part.file === first.file) continue;
+  const first = parts[0];
+  const other = parts.find((part) => part.file !== first.file);
+  if (other) {
     const base = first.file.slice(first.file.lastIndexOf("/") + 1);
-    return { file: base, name: first.symbol, other: part.symbol };
+    return { file: base, name: first.symbol, other: other.symbol };
   }
   if (main === null) return null;
   const inMain: RepoFile[] = [];
@@ -90,15 +90,8 @@ export function chooseNames(files: RepoFile[], main: string | null, parts: MainP
   // Most definitions first, then by path, so that the choice does not depend on the order of the list.
   inMain.sort((a, b) => b.symbol_count - a.symbol_count || a.path.localeCompare(b.path));
 
-  let chosen: RepoFile | null = null;
-  for (const file of inMain) {
-    if (hasClass(file)) {
-      chosen = file;
-      break;
-    }
-  }
-  if (chosen === null && inMain.length > 0) chosen = inMain[0];
-  if (chosen === null) return null;
+  const chosen = inMain.find(hasClass) ?? inMain[0];
+  if (!chosen) return null;
 
   const names: string[] = [];
   for (const file of inMain) {

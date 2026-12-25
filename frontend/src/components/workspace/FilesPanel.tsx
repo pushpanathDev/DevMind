@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { RepoFiles } from "@/hooks/useRepoFiles";
-import { getFolderChoices, saveFolderChoices } from "@/lib/codeHidden";
 import { buildFileTree, type Folder, leadsTo } from "@/lib/fileTree";
+import { getFolderChoices, saveFolderChoices } from "@/lib/savedChoices";
 import { fileName } from "@/lib/sources";
 import type { RepoFile } from "@/lib/types";
 import { SideHeader } from "./SideHeader";

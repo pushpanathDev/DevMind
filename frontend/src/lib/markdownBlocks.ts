@@ -114,7 +114,10 @@ export function parseBlocks(text: string): Block[] {
       const items: ListItem[] = [];
       let match = line.match(pattern);
       while (match) {
-        items.push({ text: withBreaks(match[match.length - 1]), depth: Math.min(3, Math.floor(match[1].length / 2)) });
+        // Two spaces are one level, and the page shows at most 3.
+        const depth = Math.min(3, Math.floor(match[1].length / 2));
+        // Both patterns have the text in their last group.
+        items.push({ text: withBreaks(match[match.length - 1]), depth });
         i++;
         match = i < lines.length ? lines[i].match(pattern) : null;
       }

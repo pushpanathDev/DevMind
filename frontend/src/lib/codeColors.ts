@@ -18,6 +18,9 @@ const C_WORDS =
 const WORD = "([A-Za-z_$][\\w$]*)";
 const STRING = `("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')`;
 
+/** A group that never matches, for languages without this kind of comment. */
+const NEVER = "((?!))";
+
 interface Syntax {
   words: Set<string>;
   /** Groups: start of a block, comment to the end of the line, string, word. */
@@ -32,8 +35,8 @@ const C_LIKE: Syntax = {
   words: new Set(C_WORDS.split(" ")),
   marks: new RegExp(`(/\\*|\`)|(//.*)|${STRING}|${WORD}`, "g"),
 };
-const STYLES: Syntax = { words: new Set(), marks: new RegExp(`(/\\*)|((?!))|${STRING}|${WORD}`, "g") };
-const HASH: Syntax = { words: new Set(), marks: new RegExp(`((?!))|(#.*)|${STRING}|${WORD}`, "g") };
+const STYLES: Syntax = { words: new Set(), marks: new RegExp(`(/\\*)|${NEVER}|${STRING}|${WORD}`, "g") };
+const HASH: Syntax = { words: new Set(), marks: new RegExp(`${NEVER}|(#.*)|${STRING}|${WORD}`, "g") };
 
 /** Languages that are not listed keep one colour. */
 const SYNTAX: Record<string, Syntax> = {
@@ -81,16 +84,44 @@ export function colorCode(lines: string[], language: string): CodePart[][] {
         addBlock(end);
       } else if (comment || string || syntax.words.has(text)) {
         add("plain", match.index);
-        add(comment ? "comment" : string ? "string" : "keyword", end);
+        let kind: CodeKind = "keyword";
+        if (comment) kind = "comment";
+        else if (string) kind = "string";
+        add(kind, end);
       } else {
         // A normal word stays in one plain part with the text around it.
-        const plain = parts[parts.length - 1]?.kind === "plain" ? parts.pop()!.text : "";
-        parts.push({ kind: "plain", text: plain + line.slice(done, end) });
-        done = end;
+        const last = parts[parts.length - 1];
+        if (last?.kind === "plain") {
+          last.text += line.slice(done, end);
+          done = end;
+        } else {
+          add("plain", end);
+        }
       }
     }
     add("plain", line.length);
     colored.push(parts);
   }
   return colored;
+}
+
+function indentOf(text: string): number {
+  return text.length - text.trimStart().length;
+}
+
+/** Lines of code without the indentation that all of them share. */
+export function alignCode(lines: string[]): string[] {
+  const texts = lines.map((line) => line.replaceAll("\t", "    "));
+  const rest = texts.slice(1).filter((text) => text.trim() !== "");
+  if (rest.length === 0) return texts.map((text) => text.trimStart());
+
+  const smallest = Math.min(...rest.map(indentOf));
+  let cut = Math.min(smallest, indentOf(texts[0]));
+  if (indentOf(texts[0]) === 0) {
+    // The first line of a method comes without its indentation, the other lines keep theirs.
+    // A decorator or a closing bracket shows how deep the method is; if not, its body moves to 4.
+    const sameDepth = texts[0].startsWith("@") || rest.some((text) => indentOf(text) === smallest && /^\s*[)\]}]/.test(text));
+    cut = sameDepth ? smallest : Math.max(0, smallest - 4);
+  }
+  return texts.map((text) => text.slice(Math.min(cut, indentOf(text))));
 }

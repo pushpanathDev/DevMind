@@ -4,7 +4,7 @@ import type { FilmInput, FilmPlayer, FilmView } from "@/lib/film/player";
 interface Props extends FilmInput {
   /** The page uses it to replay a scene. Null until the film code is loaded. */
   playerRef: React.RefObject<FilmPlayer | null>;
-  /** The number of a scene and how far it is, with every picture. */
+  /** The number of a scene and how far it is, with every frame. */
   onStep: (scene: number, count: string, fill: number) => void;
   onView: (view: FilmView) => void;
   /** The film code could not be loaded. */
@@ -14,7 +14,7 @@ interface Props extends FilmInput {
 /** The canvas of the film with its counter and caption. The film code is loaded only here. */
 export function FilmStage({ data, status, openedLate, learned, copying, playerRef, onStep, onView, onBroken }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  /** The player writes the number itself, because it changes with every picture. */
+  /** The player writes the number itself, because it changes with every frame. */
   const counterRef = useRef<HTMLElement>(null);
   const inputRef = useRef<FilmInput>({ data, status, openedLate, learned, copying });
   const dragRef = useRef<{ x: number; y: number } | null>(null);
@@ -26,16 +26,16 @@ export function FilmStage({ data, status, openedLate, learned, copying, playerRe
   }, [data, status, openedLate, learned, copying, playerRef]);
 
   useEffect(() => {
-    let left = false;
+    let cancelled = false;
     import("@/lib/film/player")
       .then(({ FilmPlayer }) => {
-        if (left || !canvasRef.current || !counterRef.current) return;
+        if (cancelled || !canvasRef.current || !counterRef.current) return;
         playerRef.current = new FilmPlayer(canvasRef.current, counterRef.current, onStep, onView, setCaption);
         playerRef.current.update(inputRef.current);
       })
       .catch(() => onBroken(true));
     return () => {
-      left = true;
+      cancelled = true;
       playerRef.current?.stop();
       playerRef.current = null;
     };

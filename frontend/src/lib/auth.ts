@@ -1,32 +1,23 @@
+import { readSaved, writeSaved } from "./savedChoices";
+
+const KEY = "devmind_token";
+
 export function getToken(): string | null {
-  try {
-    return localStorage.getItem("devmind_token");
-  } catch {
-    return null;
-  }
+  return readSaved(KEY);
 }
 
 export function setToken(token: string): void {
-  try {
-    localStorage.setItem("devmind_token", token);
-  } catch {
-    // Storage may be unavailable in restricted browser contexts.
-  }
+  writeSaved(KEY, token);
 }
 
 export function clearToken(): void {
   try {
-    localStorage.removeItem("devmind_token");
+    localStorage.removeItem(KEY);
   } catch {
-    // Storage may be unavailable in restricted browser contexts.
+    // Storage is blocked, so no token was saved.
   }
 }
 
 export function isAuthenticated(): boolean {
   return getToken() !== null;
-}
-
-export function getAuthHeader(): Record<string, string> {
-  const token = getToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
 }

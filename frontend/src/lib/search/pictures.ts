@@ -1,5 +1,5 @@
-import { type CodePart, colorCode } from "../codeColors";
-import { alignCode, type PictureKind } from "../searchScenes";
+import { alignCode, type CodePart, colorCode } from "../codeColors";
+import type { PictureKind } from "../searchScenes";
 import { numberLines, pieceTitle, symbolName } from "../sources";
 import type { AgentStep, ContextChunk, SceneFile, ScenePiece, StepScene } from "../types";
 
@@ -43,9 +43,9 @@ const LANGUAGES: Record<string, string> = {
 };
 
 function toPiece(piece: ScenePiece, code: [number | null, string][], call: number | null): Piece {
-  const texts: { text: string }[] = [];
-  for (const [, text] of code) texts.push({ text });
-  const aligned = code.length > 0 ? alignCode(texts) : [];
+  const texts: string[] = [];
+  for (const [, text] of code) texts.push(text);
+  const aligned = alignCode(texts);
   const colored = colorCode(aligned, LANGUAGES[piece.file.split(".").pop() ?? ""] ?? "");
   const rows: CodeRow[] = [];
   for (let i = 0; i < code.length; i++) rows.push({ number: code[i][0], text: aligned[i], parts: colored[i] });
@@ -60,7 +60,10 @@ function toPiece(piece: ScenePiece, code: [number | null, string][], call: numbe
   };
 }
 
-/** An older backend sends no scene, only the lines of the preview. */
+/**
+ * A scene from the lines of the preview. It is used when the backend could not build the scene,
+ * and for exact matches in files without a building.
+ */
 function sceneFromPreview({ action, detail, preview = [] }: AgentStep): StepScene {
   const files: SceneFile[] = [];
   const pieces: ScenePiece[] = [];

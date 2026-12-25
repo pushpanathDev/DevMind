@@ -35,21 +35,21 @@ export function useRepoFiles(repoId: string): RepoFiles {
   }, [reload]);
 
   useEffect(() => {
-    let left = false;
+    let cancelled = false;
     setMainParts(null);
     setCity(null);
     listMainParts(repoId).then(
       // Nothing comes back when the login has expired.
-      (parts) => { if (!left) setMainParts(parts ?? []); },
-      () => { if (!left) setMainParts([]); },
+      (parts) => { if (!cancelled) setMainParts(parts ?? []); },
+      () => { if (!cancelled) setMainParts([]); },
     );
     getCity(repoId).then(
-      (answer) => { if (!left && answer?.files?.length) setCity(answer.files); },
-      // An older backend has no city. The animation works without it.
+      (answer) => { if (!cancelled && answer?.files?.length) setCity(answer.files); },
+      // The animation works without a city.
       () => {},
     );
     return () => {
-      left = true;
+      cancelled = true;
     };
   }, [repoId]);
 

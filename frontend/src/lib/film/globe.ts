@@ -7,7 +7,7 @@ export interface Globe {
   yaw: number;
   pitch: number;
   left: number;
-  /** Clock time of the last picture, and the seconds since then. */
+  /** Clock time of the last frame, and the seconds since then. */
   last: number;
   dt: number;
 }

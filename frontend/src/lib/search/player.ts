@@ -100,7 +100,7 @@ export class SearchPlayer {
     void document.fonts.load(`12px ${this.fonts.mono}`).then(this.redrawCards, () => {});
   }
 
-  /** Takes over what the page knows. The next picture shows it. */
+  /** Takes over what the page knows. The next frame shows it. */
   update(input: SearchInput) {
     const before = this.input;
     this.input = input;
@@ -134,7 +134,7 @@ export class SearchPlayer {
     this.wake();
   };
 
-  /** Asks for the next picture, if none is coming. */
+  /** Asks for the next frame, if none is coming. */
   private wake() {
     if (this.frameId || document.hidden) return;
     this.frameId = requestAnimationFrame(this.frame);
@@ -172,7 +172,7 @@ export class SearchPlayer {
       if (reading?.from) reading.from = scale(reading.from);
     }
     this.poseGoal = this.aim();
-    // A new size clears the canvas, so the picture is drawn before it is shown.
+    // A new size clears the canvas, so the frame is drawn before it is shown.
     this.draw();
     this.wake();
   }

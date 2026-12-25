@@ -15,14 +15,15 @@ export interface Scene {
   /** False when the answer has text or has ended: the block closes. */
   open: boolean;
   /** Milliseconds until the next step can be shown, or null when none waits. */
-  wait: number | null;
+  nextInMs: number | null;
   /** More than one other step waits, so the picture plays faster. */
   busy: boolean;
 }
 
 function pictureOf(step: AgentStep): PictureKind {
   const { files = [], pieces = [] } = step.scene ?? {};
-  if (files.length + pieces.length + (step.preview?.length ?? 0) === 0) return "nothing";
+  const preview = step.preview ?? [];
+  if (files.length === 0 && pieces.length === 0 && preview.length === 0) return "nothing";
   switch (step.action) {
     case "search":
       return "search";
@@ -48,32 +49,11 @@ export function chooseScene(
   else if (steps.length === 0 && answer.contexts?.length) picture = "used";
 
   // The answer never waits for the pictures.
-  if (!answer.streaming || answer.content) return { step: shown, picture, open: false, wait: null, busy: false };
+  if (!answer.streaming || answer.content) return { step: shown, picture, open: false, nextInMs: null, busy: false };
 
   const waiting = steps.length - 1 - shown;
   const busy = waiting > 1;
-  if (waiting <= 0) return { step: shown, picture, open: true, wait: null, busy };
-  const wait = shown < 0 ? 0 : Math.max(0, (busy ? BUSY_MS : SCENE_MS) - shownMs);
-  return { step: shown, picture, open: true, wait, busy };
-}
-
-function indentOf(text: string): number {
-  return text.length - text.trimStart().length;
-}
-
-/** Lines of code without the indentation that all of them share. */
-export function alignCode(lines: { text: string }[]): string[] {
-  const texts = lines.map((line) => line.text.replaceAll("\t", "    "));
-  const rest = texts.slice(1).filter((text) => text.trim() !== "");
-  if (rest.length === 0) return texts.map((text) => text.trimStart());
-
-  const smallest = Math.min(...rest.map(indentOf));
-  let cut = Math.min(smallest, indentOf(texts[0]));
-  if (indentOf(texts[0]) === 0) {
-    // The first line of a method comes without its indentation, the other lines keep theirs.
-    // A decorator or a closing bracket shows how deep the method is; if not, its body moves to 4.
-    const sameDepth = texts[0].startsWith("@") || rest.some((text) => indentOf(text) === smallest && /^\s*[)\]}]/.test(text));
-    cut = sameDepth ? smallest : Math.max(0, smallest - 4);
-  }
-  return texts.map((text) => text.slice(Math.min(cut, indentOf(text))));
+  if (waiting <= 0) return { step: shown, picture, open: true, nextInMs: null, busy };
+  const nextInMs = shown < 0 ? 0 : Math.max(0, (busy ? BUSY_MS : SCENE_MS) - shownMs);
+  return { step: shown, picture, open: true, nextInMs, busy };
 }

@@ -58,7 +58,7 @@ const SCENE_FILES = 40;
 const SCENE_FILE_LINES = 60;
 
 /** "127 matches in 15 files" from the scene of an exact search, or null without one. */
-function matchText(step: AgentStep): string | null {
+function exactMatchText(step: AgentStep): string | null {
   const files = step.scene?.files ?? [];
   if (files.length === 0) return null;
   let matches = 0;
@@ -86,7 +86,7 @@ export function resultText(step: AgentStep): string {
   const shown = count < FULL_PREVIEW ? `${count}` : `${count} or more`;
   switch (step.action) {
     case "search": {
-      const exact = matchText(step);
+      const exact = exactMatchText(step);
       if (exact) return exact;
       const files = `${shown} ${count === 1 ? "file" : "files"}`;
       // Without an exact match the preview holds the code that is closest in meaning.

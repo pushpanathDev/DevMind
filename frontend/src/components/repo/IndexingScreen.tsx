@@ -39,7 +39,7 @@ const DOTS: Record<StepState, string> = {
 };
 
 /** One step on the timeline: its dot, the line down to the next dot, and its text. */
-function StepRow({ ref, name, note, unit, state, inFilm, result, onReplay }: StepProps) {
+function TimelineStep({ ref, name, note, unit, state, inFilm, result, onReplay }: StepProps) {
   const current = state === "current";
   let fill = "scale-y-0";
   if (state === "done") fill = "scale-y-100 transition-transform duration-500";
@@ -106,7 +106,7 @@ export function IndexingScreen({ repo, activeStep, counts, learned, film, onOpen
   const [broken, setBroken] = useState(false);
   const rowRefs = useRef<(HTMLLIElement | null)[]>([]);
 
-  /** Written to the page directly, because both change with every picture. */
+  /** Written to the page directly, because both change with every frame. */
   const writeStep = useCallback((scene: number, count: string, fill: number) => {
     const row = rowRefs.current[scene];
     const number = row?.querySelector("[data-count]");
@@ -119,6 +119,7 @@ export function IndexingScreen({ repo, activeStep, counts, learned, film, onOpen
   const pending = repo.status === "pending";
   const playing = view.scene !== GROUND;
   const parts = filmParts(film.data);
+  // totals, saved and counted have one place for each step, in the order of STEPS.
   const totals = filmTotals(film.data);
   // The last event can be missed, so a finished repo shows its saved totals.
   const saved = [
@@ -163,7 +164,7 @@ export function IndexingScreen({ repo, activeStep, counts, learned, film, onOpen
 
         <ol aria-label="Steps" className="-mx-2">
           {STEPS.map((step, index) => (
-            <StepRow
+            <TimelineStep
               key={step.name}
               ref={(element) => { rowRefs.current[index] = element; }}
               name={step.name}

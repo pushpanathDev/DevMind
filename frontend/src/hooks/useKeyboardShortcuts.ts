@@ -14,7 +14,7 @@ export function useKeyboardShortcuts({
   useEffect(() => {
     function handler(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-      const inInput = tag === "input" || tag === "textarea" || (e.target as HTMLElement)?.isContentEditable;
+      const inInput = tag === "input" || tag === "textarea";
 
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault();

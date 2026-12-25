@@ -117,7 +117,6 @@ export function useConversations(repoId: string) {
       setLoaded(null);
       clearUrl();
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoId]);
 
   return {

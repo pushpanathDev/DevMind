@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   async rewrites() {
-    // Proxy /api/* to the FastAPI backend so the frontend never hard-codes
-    // the backend URL in client-side code (avoids CORS in development).
+    // Proxy /api/* to the FastAPI backend, so these requests need no CORS.
+    // The streams do not come through here: src/lib/api.ts calls the backend directly.
     const backendUrl = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
     return [
       {

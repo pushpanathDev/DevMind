@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { hasPreview, resultText, stepName, stepTarget } from "@/lib/agentText";
-import { alignCode } from "@/lib/searchScenes";
+import { alignCode } from "@/lib/codeColors";
 import { fileName } from "@/lib/sources";
 import type { AgentStep, PreviewLine } from "@/lib/types";
 
@@ -34,7 +34,7 @@ function FileCards({ files }: { files: string[] }) {
 
 /** Numbered code. The first line of a definition is lit. */
 function CodeLines({ preview, firstLit }: { preview: PreviewLine[]; firstLit: boolean }) {
-  const texts = alignCode(preview);
+  const texts = alignCode(preview.map((line) => line.text));
   return (
     <div className="w-max min-w-full font-mono text-[13.5px] leading-[26px]">
       {preview.map((line, index) => (
