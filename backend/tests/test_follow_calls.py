@@ -7,6 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.db
 from app.db import Base, CallEdge
+from app.domain import RetrievedChunk
 from app.retrieval import stitcher
 from app.services import graph_service, symbol_lookup
 
@@ -54,3 +55,19 @@ def db(monkeypatch):
 
 def test_callee_lookup_skips_overload_stubs(db):
     assert stitcher._fetch_callee_chunk("stream", MAIN, "r").symbol == "Pregel.stream:2748-2807"
+
+
+def test_cross_file_callees_come_in_a_fixed_order(monkeypatch):
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    with Session() as session:
+        for number, (callee, line) in enumerate([("late", 9), ("b", 5), ("a", 5), ("early", 2)]):
+            session.add(CallEdge(id=f"e{number}", repo_id="r", caller_file="main.py", caller_sym="run",
+                                 callee_sym=callee, callee_file=f"{callee}.py", line=line))
+        session.commit()
+    monkeypatch.setattr(app.db, "SessionLocal", Session)
+    chunk = RetrievedChunk(id="c", file_path="main.py", start_line=1, end_line=9, language="python",
+                           symbol="run", kind="function", code="")
+    assert stitcher._collect_cross_file_callees([chunk], "r") == [
+        ("early", "early.py"), ("a", "a.py"), ("b", "b.py"), ("late", "late.py")]

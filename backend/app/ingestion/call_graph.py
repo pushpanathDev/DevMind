@@ -24,7 +24,7 @@ import re
 
 from ..domain import Chunk, bare_name, symbol_base
 from .chunker import _DEF_TYPES, _get_parser, _node_name, _node_text
-from .walker import SourceFile, read_text
+from .walker import EXT_LANGUAGE, SourceFile, read_text
 
 logger = logging.getLogger("devmind.call_graph")
 
@@ -254,7 +254,10 @@ def _js_hints(file_dir: str, text: str) -> list[str]:
                     resolved.pop()
             elif folder not in ("", "."):
                 resolved.append(folder)
-        hint = "/".join(resolved).rsplit(".", 1)[0]
+        hint = "/".join(resolved)
+        stem, dot, extension = hint.rpartition(".")
+        if dot + extension in EXT_LANGUAGE:     # "user.service" has no extension to remove
+            hint = stem
         if hint:
             hints.append(hint)
     return hints
@@ -335,8 +338,14 @@ def _resolve_reference_path(source_file: SourceFile, raw_path: str, source_paths
         return source_file.rel_path
     candidate = (source_file.abs_path.parent / target).resolve()
     suffixes = ("", ".ts", ".tsx", ".js", ".jsx", ".json", ".yaml", ".yml")
+    # Add the suffix first: "./user.service" is user.service.ts, not user.ts.
     for suffix in suffixes:
-        match = source_paths.get(str(candidate if not suffix else candidate.with_suffix(suffix)))
+        match = source_paths.get(str(candidate) + suffix)
+        if match:
+            return match
+    # Then replace it: "./foo.js" can be foo.ts.
+    for suffix in suffixes[1:]:
+        match = source_paths.get(str(candidate.with_suffix(suffix)))
         if match:
             return match
     return None

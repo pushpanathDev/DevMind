@@ -158,6 +158,11 @@ _KNOWN_LIBRARY_DIRS = {
     "axios", "vue", "react", "angular",
 }
 
+# The library names above only count for web files inside one of these folders:
+# src/click/core.py and src/react/hooks.ts are the repo's own code.
+_WEB_ASSET_DIRS = {"static", "assets", "public", "vendor", "vendors", "wwwroot"}
+_WEB_ASSET_EXTENSIONS = {".js", ".mjs", ".cjs", ".css", ".scss", ".less"}
+
 
 def _is_vendor_file(path: Path, repo_dir: Path) -> bool:
     """Return True if the file looks like a vendored / auto-generated library."""
@@ -169,32 +174,33 @@ def _is_vendor_file(path: Path, repo_dir: Path) -> bool:
         if substr in name_lower:
             return True
 
-    # 2. Known library filenames (stem match, stripped of .min/.bundle)
-    clean_stem = stem_lower.replace(".min", "").replace(".bundle", "")
-    if clean_stem in _VENDOR_STEMS:
-        return True
-
     folders = []
     for folder in path.relative_to(repo_dir).parts[:-1]:
         folders.append(folder.lower())
 
-    # 3. Any folder above the file is in SKIP_DIRS
+    # 2. Any folder above the file is in SKIP_DIRS
     for folder in folders:
         if folder in SKIP_DIRS:
             return True
 
-    # 4. Two folders in a row that mean the files belong to a framework or library
+    # 3. Two folders in a row that mean the files belong to a framework or library
     for i in range(len(folders) - 1):
         pair = (folders[i], folders[i + 1])
         if pair in _VENDOR_PATH_SEGMENTS:
             return True
 
-    # 5. A folder named after a library
+    # 4. A web file in an asset folder, with the file or a folder named after a library
+    in_asset_dir = False
+    in_library_dir = False
     for folder in folders:
+        if folder in _WEB_ASSET_DIRS:
+            in_asset_dir = True
         if folder in _KNOWN_LIBRARY_DIRS:
-            return True
-
-    return False
+            in_library_dir = True
+    if not in_asset_dir or path.suffix.lower() not in _WEB_ASSET_EXTENSIONS:
+        return False
+    clean_stem = stem_lower.replace(".min", "").replace(".bundle", "")
+    return in_library_dir or clean_stem in _VENDOR_STEMS
 
 
 # Every folder is walked; doc files are kept only inside these folders and in the repo root.

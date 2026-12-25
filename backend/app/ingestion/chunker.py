@@ -137,7 +137,10 @@ _KIND: dict[str, str] = {
     "struct_declaration":           "struct",
 }
 
-_parser_cache: dict[str, object] = {}
+_parser_cache: dict[str, object] = {}     # None = loading failed in this indexing job
+
+# Languages that have another name in tree_sitter_language_pack.
+_PARSER_NAMES = {"c_sharp": "csharp"}
 
 
 def _node_text(node) -> str:
@@ -154,10 +157,12 @@ def _get_parser(language: str):
             from tree_sitter_language_pack import get_language
 
             parser = TSParser()
-            parser.language = get_language(language)
+            # Downloads the parser the first time, so it can fail.
+            parser.language = get_language(_PARSER_NAMES.get(language, language))
             _parser_cache[language] = parser
-        except Exception:
-            _parser_cache[language] = None
+        except Exception as exc:
+            logger.warning("Loading the %s parser failed: %s", language, exc)
+            _parser_cache[language] = None     # do not try again for every file
     return _parser_cache[language]
 
 
@@ -657,6 +662,11 @@ def chunk_file(source_file: SourceFile, repo_id: str) -> list[Chunk]:
 
 
 def chunk_repo(source_files: list[SourceFile], repo_id: str) -> list[Chunk]:
+    # A new indexing job: try the parsers again that failed to load in an earlier one.
+    for language in list(_parser_cache):
+        if _parser_cache[language] is None:
+            del _parser_cache[language]
+
     all_chunks: list[Chunk] = []
     for source_file in source_files:
         all_chunks.extend(chunk_file(source_file, repo_id))

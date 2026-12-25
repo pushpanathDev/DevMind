@@ -112,6 +112,8 @@ def _collect_cross_file_callees(
                     ),
                     CallEdge.callee_file.isnot(None),
                 )
+                # A fixed order, so the same question always gets the same extra chunks.
+                .order_by(CallEdge.caller_file, CallEdge.line, CallEdge.callee_sym)
                 .all()
             )
         from_functions: list[tuple[int, CallEdge]] = []   # (rank of the calling chunk, edge)

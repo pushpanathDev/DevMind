@@ -5,7 +5,8 @@ down-weighted, and same-named callees resolve to the definition the caller impor
 import textwrap
 from pathlib import Path
 
-from app.ingestion import call_graph, chunker
+from app.domain import Chunk
+from app.ingestion import call_graph, chunker, repo_map
 from app.ingestion.walker import SourceFile
 from app.retrieval import chunk_store, hybrid
 from app.services import symbol_lookup
@@ -162,3 +163,33 @@ def test_callee_without_import_prefers_same_package_and_skips_ambiguous(tmp_path
     edges = _repo(tmp_path, "def run():\n    return get()\n")
     assert edges[("pkg_b/runner.py", "run", "get")] == "pkg_b/store.py"
     assert edges[("pkg_c/other.py", "call_it", "get")] is None   # no import, no nearby definition
+
+
+def test_dotted_import_finds_the_file_with_the_whole_name(tmp_path):
+    files = {
+        "user.ts": "export function load() { return 1; }\n",
+        "user.service.ts": "export function load() { return 2; }\n",
+        "foo.ts": "export function run() { return 3; }\n",
+        "main.ts": "import { load } from './user.service';\nimport { run } from './foo.js';\n"
+                   "function start() { return load() + run(); }\n",
+    }
+    sfs = []
+    for rel, src in files.items():
+        p = tmp_path / rel
+        p.write_text(src, encoding="utf-8")
+        sfs.append(SourceFile(abs_path=p, rel_path=rel, language="typescript"))
+    targets = {}
+    for e in call_graph.extract_edges(sfs, chunker.chunk_repo(sfs, "r"), "r"):
+        targets[e["callee_sym"]] = e["callee_file"]
+    assert targets["./user.service"] == "user.service.ts"
+    assert targets["./foo.js"] == "foo.ts"
+    assert targets["load"] == "user.service.ts"     # the call follows the import
+    assert call_graph._js_hints("src", "import x from './foo.js'") == ["src/foo"]
+
+
+def test_repo_map_keeps_names_that_start_with_l():
+    chunks = []
+    for symbol, kind in (("Logger", "class"), ("Link", "function"), ("L1-60", "window")):
+        chunks.append(Chunk(id=symbol, repo_id="r", file_path="a.py", start_line=1, end_line=2,
+                            language="python", symbol=symbol, kind=kind, code="x"))
+    assert repo_map.build_repo_map(chunks) == "a.py\n  class Logger\n  def Link"

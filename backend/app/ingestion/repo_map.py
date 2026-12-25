@@ -12,6 +12,7 @@ import logging
 from collections import defaultdict
 
 from ..domain import Chunk
+from .call_graph import _LINE_WINDOW_RE
 
 logger = logging.getLogger("devmind.ingestion.repo_map")
 
@@ -59,7 +60,7 @@ def _symbol_label(chunk: Chunk) -> str:
     kind = chunk.kind
     name = chunk.symbol
 
-    if not name or name.startswith("L"):
+    if not name or _LINE_WINDOW_RE.match(name):     # a window such as L1-60 has no name
         return ""
 
     if kind in ("function", "method", "arrow_function"):
