@@ -37,8 +37,8 @@ def _is_connection(exc: BaseException) -> bool:
     return isinstance(exc, ConnectionError) or "connection" in str(exc).lower()
 
 
-def friendly_error(exc: BaseException) -> str:
-    """A complete sentence to show the user."""
+def friendly_error(exc: BaseException, doing: str = "answering") -> str:
+    """A complete sentence to show the user. doing: what the app was busy with."""
     if isinstance(exc, UserFacingError):
         return str(exc)
     if _is_too_large(exc):
@@ -49,4 +49,4 @@ def friendly_error(exc: BaseException) -> str:
         return "A service took too long to respond. Please try again in a minute."
     if _is_connection(exc):
         return "Couldn't reach a required service. Please try again in a minute."
-    return "Something went wrong while answering. Please try again."
+    return f"Something went wrong while {doing}. Please try again."

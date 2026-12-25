@@ -7,6 +7,7 @@ method it belongs to in its code alone. BM25 already indexes path + symbol.
 import inspect
 
 import pytest
+from sqlalchemy.exc import DataError
 
 import app.db as db
 from app.domain import Chunk
@@ -177,3 +178,17 @@ def test_a_failed_first_index_is_failed(repo_dir, monkeypatch):
     monkeypatch.setattr(ingestion_service.embedder, "embed_texts", _fail)
     ingestion_service.run_ingestion("r1")
     assert _index()[:2] == ("failed", "Embedding failed.")
+
+
+def test_an_sql_error_shows_no_sql(repo_dir, monkeypatch, caplog):
+    def broken(*args):
+        raise DataError("INSERT INTO call_edges (id) VALUES (1)", {}, Exception("value too long"))
+
+    sent = []
+    monkeypatch.setattr(ingestion_service.call_graph, "persist_edges", broken)
+    monkeypatch.setattr(ingestion_service.progress, "emit", lambda *args, **kwargs: sent.append(args))
+    ingestion_service.run_ingestion("r1")
+    message = "Something went wrong while indexing. Please try again."
+    assert _index()[:2] == ("ready", KEPT + message)
+    assert sent[-1] == ("r1", "error", "error", message)
+    assert "INSERT INTO call_edges" in caplog.text

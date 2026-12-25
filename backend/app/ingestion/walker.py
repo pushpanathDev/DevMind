@@ -158,7 +158,7 @@ _KNOWN_LIBRARY_DIRS = {
     "axios", "vue", "react", "angular",
 }
 
-# The library names above only count for web files inside one of these folders:
+# The library names above only count inside one of these folders, file names only for web files:
 # src/click/core.py and src/react/hooks.ts are the repo's own code.
 _WEB_ASSET_DIRS = {"static", "assets", "public", "vendor", "vendors", "wwwroot"}
 _WEB_ASSET_EXTENSIONS = {".js", ".mjs", ".cjs", ".css", ".scss", ".less"}
@@ -189,18 +189,20 @@ def _is_vendor_file(path: Path, repo_dir: Path) -> bool:
         if pair in _VENDOR_PATH_SEGMENTS:
             return True
 
-    # 4. A web file in an asset folder, with the file or a folder named after a library
+    # 4. Any file of a library folder inside an asset folder: static/fontawesome/metadata/icons.yml.
+    #    The order matters: packages/react/public/ is the repo's own code.
     in_asset_dir = False
-    in_library_dir = False
     for folder in folders:
+        if in_asset_dir and folder in _KNOWN_LIBRARY_DIRS:
+            return True
         if folder in _WEB_ASSET_DIRS:
             in_asset_dir = True
-        if folder in _KNOWN_LIBRARY_DIRS:
-            in_library_dir = True
+
+    # 5. A web file in an asset folder, named after a library
     if not in_asset_dir or path.suffix.lower() not in _WEB_ASSET_EXTENSIONS:
         return False
     clean_stem = stem_lower.replace(".min", "").replace(".bundle", "")
-    return in_library_dir or clean_stem in _VENDOR_STEMS
+    return clean_stem in _VENDOR_STEMS
 
 
 # Every folder is walked; doc files are kept only inside these folders and in the repo root.
@@ -309,6 +311,9 @@ def _iter_files(repo_dir: Path):
 
 def read_text(path: Path) -> str | None:
     try:
-        return path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
         return None
+    if "\x00" in text:
+        return None     # a binary file; Postgres cannot store this character
+    return text

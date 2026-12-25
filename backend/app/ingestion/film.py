@@ -241,17 +241,20 @@ def _close_pairs(places: np.ndarray, radius: float) -> list[tuple[int, int, np.n
 
 
 def _spread(v: np.ndarray) -> np.ndarray:
-    """Pieces closer than 0.35 push each other apart, at most 0.02 per round, 260 rounds.
+    """Pieces closer than the radius push each other apart, at most 0.02 per round, 260 rounds.
 
-    A piece moves at most 0.02 per round, so the pairs that can get closer than 0.35 within
+    A piece moves at most 0.02 per round, so the pairs that can get closer than the radius within
     PAIR_ROUNDS rounds are looked up once per PAIR_ROUNDS rounds.
     """
+    # With few pieces 0.35 is too short to push them around the globe: they all stay on one side.
+    # From 118 pieces on this is 0.35.
+    radius = max(SPREAD_RADIUS, 3.8 / np.sqrt(len(v)))
     jitter = np.random.default_rng(0).standard_normal(v.shape)       # so equal vectors can part
     o = _unit_or_x(v + 0.001 * jitter)
     for number in range(SPREAD_ROUNDS):
         places = o.astype(np.float32)
         if number % PAIR_ROUNDS == 0:
-            pairs = _close_pairs(places, SPREAD_RADIUS + 2 * SPREAD_STEP * PAIR_ROUNDS)
+            pairs = _close_pairs(places, radius + 2 * SPREAD_STEP * PAIR_ROUNDS)
         axes = (np.ascontiguousarray(places[:, 0]), np.ascontiguousarray(places[:, 1]),
                 np.ascontiguousarray(places[:, 2]))
         push = np.zeros_like(o)
@@ -260,9 +263,9 @@ def _spread(v: np.ndarray) -> np.ndarray:
             for axis in axes:
                 gaps.append(axis[start + rows] - axis[cols])
             squares = gaps[0] * gaps[0] + gaps[1] * gaps[1] + gaps[2] * gaps[2]
-            close = np.nonzero(squares < SPREAD_RADIUS ** 2)[0]
+            close = np.nonzero(squares < radius ** 2)[0]
             dist = np.maximum(np.sqrt(squares[close]), 1e-9)
-            weight = (SPREAD_RADIUS - dist) / (2 * dist)
+            weight = (radius - dist) / (2 * dist)
             for column in range(3):     # bincount adds up the pushes of each piece
                 push[start:start + count, column] = np.bincount(
                     rows[close], weights=gaps[column][close] * weight, minlength=count)

@@ -205,17 +205,21 @@ def _node_name(node, language: str) -> str | None:
     return None
 
 
+MAX_SYMBOL_CHARS = 200      # longer is code or prose, not a name, and may not fit in the database
+
+
 def _make_chunk(
     source_file: SourceFile, repo_id: str, start: int, end: int, symbol: str, kind: str, code: str,
 ) -> Chunk:
     return Chunk(
+        # From the whole symbol: two long ones on the same line can start with the same 200 characters.
         id=_chunk_id(repo_id, source_file.rel_path, start, end, symbol),
         repo_id=repo_id,
         file_path=source_file.rel_path,
         start_line=start,
         end_line=end,
         language=source_file.language,
-        symbol=symbol,
+        symbol=symbol[:MAX_SYMBOL_CHARS],
         kind=kind,
         code=code,
     )

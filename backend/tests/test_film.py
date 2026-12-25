@@ -166,6 +166,11 @@ def test_film_space_pushes_close_pieces_apart():
     assert closest(o) > closest(v) and closest(o) > 0.1
 
 
+def test_a_few_pieces_that_are_alike_go_all_around_the_globe():
+    _, _, o, _ = film.film_space(_vectors(count=14, clusters=1))
+    assert np.linalg.norm(np.array(o).mean(axis=0)) < 0.2
+
+
 # ── Calls ────────────────────────────────────────────────────────────────────
 
 FILES = [{"p": "app/a.py"}, {"p": "app/b.py"}, {"p": "tests/test_a.py"}, {"p": "app/c.py"}]

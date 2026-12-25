@@ -23,7 +23,7 @@ import logging
 import re
 
 from ..domain import Chunk, bare_name, symbol_base
-from .chunker import _DEF_TYPES, _get_parser, _node_name, _node_text
+from .chunker import MAX_SYMBOL_CHARS, _DEF_TYPES, _get_parser, _node_name, _node_text
 from .walker import EXT_LANGUAGE, SourceFile, read_text
 
 logger = logging.getLogger("devmind.call_graph")
@@ -440,7 +440,11 @@ def extract_edges(
         except Exception as exc:
             logger.debug("Call-graph walk failed for %s: %s", source_file.rel_path, exc)
 
-    edges = list(all_edges.values())
+    edges = []
+    for edge in all_edges.values():
+        # In a minified file the "name" can be a page of code, too long for the database.
+        if len(edge["caller_sym"]) <= MAX_SYMBOL_CHARS and len(edge["callee_sym"]) <= MAX_SYMBOL_CHARS:
+            edges.append(edge)
     logger.info(
         "Call graph: %d unique edges extracted from %d files (repo %s)",
         len(edges), len(source_files), repo_id,

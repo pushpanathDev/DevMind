@@ -7,7 +7,7 @@ import pytest
 
 tree_sitter_language_pack = pytest.importorskip("tree_sitter_language_pack")
 
-from app.ingestion import chunker  # noqa: E402
+from app.ingestion import call_graph, chunker  # noqa: E402
 from app.ingestion.walker import SourceFile  # noqa: E402
 
 PY_SOURCE = '''\
@@ -103,3 +103,27 @@ def test_failed_parser_load_is_tried_again_in_the_next_job(tmp_path, monkeypatch
     chunker.chunk_repo(files, "r")
     assert asked == ["csharp", "csharp"]
     assert chunker._get_parser("c_sharp") is not None
+
+
+def test_a_long_symbol_is_cut_and_a_short_one_keeps_its_id():
+    source_file = SourceFile(abs_path=Path("a.js"), rel_path="a.js", language="javascript")
+    short = chunker._make_chunk(source_file, "r", 1, 2, "s" * 200, "function", "x")
+    assert short.symbol == "s" * 200
+    assert short.id == chunker._chunk_id("r", "a.js", 1, 2, "s" * 200)
+
+    first = chunker._make_chunk(source_file, "r", 1, 1, "s" * 1500 + "a", "function", "x")
+    second = chunker._make_chunk(source_file, "r", 1, 1, "s" * 1500 + "b", "function", "x")
+    assert first.symbol == second.symbol == "s" * 200
+    assert first.id != second.id
+
+
+def test_edges_with_a_page_of_code_as_a_name_are_left_out(tmp_path):
+    long_name = "n" * 201
+    path = tmp_path / "a.js"
+    path.write_text(f"function run() {{ {long_name}(); add(); }}\n"
+                    f"function {long_name}() {{ add(); }}\nfunction add() {{}}\n", encoding="utf-8")
+    source_file = SourceFile(abs_path=path, rel_path="a.js", language="javascript")
+    pairs = []
+    for edge in call_graph.extract_edges([source_file], chunker.chunk_file(source_file, "r"), "r"):
+        pairs.append((edge["caller_sym"], edge["callee_sym"]))
+    assert pairs == [("run", "add")]

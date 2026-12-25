@@ -18,7 +18,7 @@ from ..db import ChunkRow, Repo, SessionLocal, new_id
 from ..ingestion import call_graph, chunker, cloner, deduplicator, progress, repo_map, walker
 from ..retrieval import chunk_store, embedder
 from ..security import repo_name_from_url, validate_git_url
-from ..user_errors import UserFacingError
+from ..user_errors import UserFacingError, friendly_error
 from . import film_service, graph_service
 
 logger = logging.getLogger("devmind.ingestion")
@@ -204,8 +204,8 @@ def run_ingestion(repo_id: str) -> None:
                     repo_id, len(source_files), len(chunks), len(edges))
     except Exception as exc:  # noqa: BLE001
         logger.exception("Ingestion failed for %s", repo_id)
-        progress.emit(repo_id, "error", "error", str(exc)[:200])
-        reason = str(exc)[:500]
+        reason = friendly_error(exc, "indexing")
+        progress.emit(repo_id, "error", "error", reason)
         if has_index:
             _set_status(repo_id, status="ready",
                         error=f"Re-indexing failed, so the previous index is still in use. Reason: {reason}")
