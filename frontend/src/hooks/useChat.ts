@@ -42,6 +42,12 @@ export function useChat({
   const [rateLimitWaits, setRateLimitWaits] = useState<Record<string, number>>({});
   const conversationIdRef = useRef<string | null>(conversationId ?? null);
   const streamRef = useRef<{ answerId: string; controller: AbortController } | null>(null);
+  // False once this chat has left the page. Its answer keeps running.
+  const onPageRef = useRef(false);
+  useEffect(() => {
+    onPageRef.current = true;
+    return () => { onPageRef.current = false; };
+  }, []);
 
   const counting = Object.values(rateLimitWaits).some((seconds) => seconds > 0);
   useEffect(() => {
@@ -132,7 +138,11 @@ export function useChat({
         repoId, conversationIdRef.current, question, mode, retry, handleEvent, controller.signal,
       );
       // The request starts before the page switches to the new conversation.
-      if (created) onConversationCreated(created);
+      // If another chat is on the page by now, only the list is refreshed.
+      if (created) {
+        if (onPageRef.current) onConversationCreated(created);
+        else onMessagesSaved();
+      }
       await stream;
       if (!finished) {
         console.warn("[RAG] stream ended without done/error event");

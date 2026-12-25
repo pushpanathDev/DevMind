@@ -21,10 +21,16 @@ export function useConversations(repoId: string) {
   const [freshChats, setFreshChats] = useState(0);
   // A conversation that arrives after the user opened another one is ignored.
   const loadRef = useRef(0);
+  // The list and the open chat as they are now, for code that runs after a request.
+  const listRef = useRef(conversations);
+  listRef.current = conversations;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
 
   const refresh = useCallback(async () => {
     try {
-      setConversations(await listConversations(repoId));
+      // Nothing comes back when the login has expired: the login page opens.
+      setConversations((await listConversations(repoId)) ?? []);
       setListStatus("ready");
     } catch {
       setListStatus((old) => (old === "ready" ? old : "failed"));
@@ -64,7 +70,7 @@ export function useConversations(repoId: string) {
   };
 
   const open = (conversation: ConversationOut) => {
-    if (conversation.id === activeId && !loadFailed) return;
+    if (conversation.id === activeIdRef.current && !loadFailed) return;
     showInUrl(conversation.id);
     void load(conversation.id, () => {
       setLoaded(null);
@@ -87,6 +93,7 @@ export function useConversations(repoId: string) {
 
   const rename = async (id: string, title: string) => {
     const updated = await renameConversation(repoId, id, title);
+    if (!updated) return;      // the login has expired
     setConversations((items) => items.map((item) =>
       item.id === id ? { ...item, title: updated.title } : item,
     ));
@@ -94,12 +101,13 @@ export function useConversations(repoId: string) {
 
   const remove = async (id: string) => {
     await deleteConversation(repoId, id);
-    const index = conversations.findIndex((item) => item.id === id);
-    const remaining = conversations.filter((item) => item.id !== id);
-    setConversations(remaining);
-    if (id !== activeId) return;
+    const list = listRef.current;
+    setConversations((items) => items.filter((item) => item.id !== id));
+    if (id !== activeIdRef.current) return;
 
     // Open the neighbour of the deleted conversation.
+    const index = list.findIndex((item) => item.id === id);
+    const remaining = list.filter((item) => item.id !== id);
     const next = remaining[Math.min(index, remaining.length - 1)];
     if (next) open(next);
     else startNew();

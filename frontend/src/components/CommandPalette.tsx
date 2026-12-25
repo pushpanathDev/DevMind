@@ -54,7 +54,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((row) => Math.min(row + 1, filtered.length - 1));
+      setActive((row) => Math.max(Math.min(row + 1, filtered.length - 1), 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((row) => Math.max(row - 1, 0));
