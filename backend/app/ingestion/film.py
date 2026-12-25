@@ -18,7 +18,7 @@ from ..domain import NOT_SOURCE_DIRS, bare_name, classify_chunk_type, symbol_bas
 MAX_INDENT = 24
 MAX_LENGTH = 76
 MAX_LINES = 20000          # non-empty lines over all files
-MIN_PIECES = 8             # fewer pieces than this: no vectors, groups, globe or near
+MIN_PIECES = 2             # a single piece gets no vectors, groups, globe or near
 SMOOTH_ROUNDS = 12
 SMOOTH_WEIGHT = 0.6
 SMOOTH_NEIGHBOURS = 8

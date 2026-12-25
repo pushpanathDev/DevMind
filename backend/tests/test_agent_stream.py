@@ -23,6 +23,7 @@ from app.domain import RetrievedChunk
 from app.llm import groq_client
 from app.main import app
 from app.retrieval import chunk_store, query_rewriter
+from app.schemas import QueryRequest
 from app.services import conversation_service, graph_service, query_service
 
 QUESTION = "Who calls clean in util?"
@@ -347,6 +348,54 @@ def test_step_count_is_saved_with_the_answer(api):
     api.ask("rag")
     assert conversation_service.get("agent").messages[1].step_count == 2
     assert conversation_service.get("rag").messages[1].step_count == 0
+
+
+def test_a_finished_answer_is_not_interrupted(api):
+    api.ask("rag")
+    assert conversation_service.get("rag").messages[1].interrupted is False
+
+
+@pytest.mark.parametrize("failure", ["error", "rate_limit", "exception"])
+def test_an_answer_that_fails_after_some_text_is_saved_as_interrupted(api, monkeypatch, failure):
+    async def failing_stream(*args, **options):
+        yield {"type": "token", "text": "half"}
+        if failure == "exception":
+            raise RuntimeError("boom")
+        yield {"type": failure, "content": "failed"}
+        yield {"type": "done"}
+
+    monkeypatch.setattr(query_service, "astream_answer_question", failing_stream)
+    sent = "error" if failure == "exception" else failure
+    assert _types(api.ask("rag")) == ["token", sent, "done"]
+    assert api.messages("rag") == [("user", QUESTION), ("assistant", "half")]
+    assert conversation_service.get("rag").messages[1].interrupted is True
+
+
+def test_an_answer_is_saved_as_interrupted_when_the_client_leaves(api, monkeypatch):
+    async def slow_stream(*args, **options):
+        yield {"type": "token", "text": "half"}
+        await asyncio.sleep(60)
+        yield {"type": "done"}
+
+    monkeypatch.setattr(query_service, "astream_answer_question", slow_stream)
+    user = app.dependency_overrides[get_current_user]()
+
+    async def leave_after_the_first_token():
+        response = await routes.stream_conversation_query("r1", "rag", QueryRequest(question=QUESTION), user)
+        got_token = asyncio.Event()
+
+        async def read():
+            async for _ in response.body_iterator:
+                got_token.set()
+
+        reader = asyncio.create_task(read())
+        await got_token.wait()
+        reader.cancel()
+        await asyncio.wait({reader})
+
+    asyncio.run(leave_after_the_first_token())
+    assert api.messages("rag") == [("user", QUESTION), ("assistant", "half")]
+    assert conversation_service.get("rag").messages[1].interrupted is True
 
 
 def test_a_retry_replaces_the_old_answer(api):

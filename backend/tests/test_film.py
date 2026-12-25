@@ -171,6 +171,14 @@ def test_a_few_pieces_that_are_alike_go_all_around_the_globe():
     assert np.linalg.norm(np.array(o).mean(axis=0)) < 0.2
 
 
+def test_two_pieces_go_to_opposite_sides_of_the_globe():
+    v, g, o, net = film.film_space(_vectors(count=2, clusters=1))
+    assert len(v) == len(g) == len(o) == 2
+    assert np.isfinite(np.array(v)).all() and np.isfinite(np.array(o)).all()
+    assert np.linalg.norm(np.array(o).mean(axis=0)) < 0.2
+    assert net == [[0, 1]]
+
+
 # ── Calls ────────────────────────────────────────────────────────────────────
 
 FILES = [{"p": "app/a.py"}, {"p": "app/b.py"}, {"p": "tests/test_a.py"}, {"p": "app/c.py"}]
@@ -278,11 +286,12 @@ def test_the_steps_build_the_film_part_by_part(films, tmp_path):
                                                {"p": "b.py", "n": 2, "L": [[0, 11], [4, 8]]}]}
     film_service.add("r", "pieces", chunks)
     film_service.add("r", "space", [[1.0, 0.0], [0.0, 1.0]])
-    assert "net" not in film_service.get("r") and "v" not in film_service.get("r")["pieces"][0]    # under 8 pieces
+    placed = film_service.get("r")["pieces"]
+    assert film_service.get("r")["net"] == [[0, 1]] and "v" in placed[0] and "o" in placed[1]    # two are enough
     edges = [_edge("a.py", "run", "b.py", "load", line=2)]
     film_service.add("r", "calls", edges)
     got = film_service.get("r")
-    assert got["pieces"] == [{"f": 0, "s": 1, "e": 2, "n": "run", "k": "f"}, {"f": 1, "s": 1, "e": 2, "n": "load", "k": "f"}]
+    assert got["pieces"] == placed and (placed[0]["n"], placed[1]["n"]) == ("run", "load")
     assert got["edges"] == [[0, 1, 1]] and "chain" not in got and "near" not in got
     film_service.finish("r")
     assert film_service._work == {}
@@ -293,6 +302,7 @@ def test_a_repo_without_calls_has_empty_edges(films, tmp_path):
     film_service.add("r", "files", [_source_file(tmp_path, "a.py", "def run():\n    return 1\n")])
     film_service.add("r", "pieces", [_chunk("a.py", "run", start=1, end=2)])
     film_service.add("r", "space", [[1.0]])
+    assert "net" not in film_service.get("r") and "v" not in film_service.get("r")["pieces"][0]    # only one piece
     film_service.add("r", "calls", [])
     assert film_service.get("r")["edges"] == [] and "chain" not in film_service.get("r")
 

@@ -71,6 +71,7 @@ def add_message(
     step_count: int = 0,
     contexts: list[dict] | None = None,
     confidence: float | None = None,
+    interrupted: bool = False,
 ) -> ConversationMessage:
     """
     Persist one message turn.
@@ -85,6 +86,7 @@ def add_message(
             contexts=json.dumps(contexts) if contexts else None,
             confidence=confidence,
             step_count=step_count,
+            interrupted=interrupted,
         )
         session.add(message)
 

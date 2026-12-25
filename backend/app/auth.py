@@ -13,7 +13,7 @@ from .config import get_settings
 from .db import SessionLocal, User, new_id
 
 
-def get_github_oauth_url() -> str:
+def get_github_oauth_url(state: str) -> str:
     """Build the GitHub authorization URL for the configured OAuth app."""
     settings = get_settings()
     query = urlencode(
@@ -21,6 +21,7 @@ def get_github_oauth_url() -> str:
             "client_id": settings.github_client_id,
             "scope": "user:email",
             "redirect_uri": settings.github_callback_url,
+            "state": state,
         }
     )
     return f"https://github.com/login/oauth/authorize?{query}"

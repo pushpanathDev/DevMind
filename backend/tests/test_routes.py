@@ -1,6 +1,7 @@
 """The endpoints the frontend uses must exist, and the login redirect keeps the token in the fragment."""
 
 from datetime import datetime
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 import app.db as db
 from app.api.routes import router
 from app.auth import get_current_user
+from app.config import get_settings
 from app.main import _cleanup_stale_indexing, app
 from app.retrieval import chunk_store
 
@@ -31,16 +33,72 @@ def test_frontend_endpoints_still_exist():
     assert USED_BY_FRONTEND <= _routes()
 
 
-def test_login_redirect_puts_the_token_in_the_fragment(monkeypatch):
+@pytest.fixture
+def login(monkeypatch):
+    """A browser without a session, and the codes that were sent to GitHub."""
     import app.api.routes as routes
 
-    monkeypatch.setattr(routes, "exchange_github_code", lambda code: "gh")
+    codes = []
+
+    def exchange(code):
+        codes.append(code)
+        return "gh"
+
+    monkeypatch.setattr(get_settings(), "github_callback_url", "http://testserver/auth/callback")
+    monkeypatch.setattr(get_settings(), "frontend_url", "http://front/")
+    monkeypatch.setattr(routes, "exchange_github_code", exchange)
     monkeypatch.setattr(routes, "get_github_user", lambda gh: {})
     monkeypatch.setattr(routes, "create_or_update_user", lambda profile: type("U", (), {"id": "u1"})())
     monkeypatch.setattr(routes, "create_jwt", lambda user_id: "jwt123")
-    location = routes.github_callback("code").headers["location"]
-    assert "/auth/callback#token=jwt123" in location
-    assert "?token=" not in location
+    return TestClient(app, follow_redirects=False), codes
+
+
+def _start_login(browser):
+    """Open /auth/github; return the state in the GitHub link."""
+    response = browser.get("/auth/github")
+    return parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+
+
+def test_login_with_the_right_state_puts_the_token_in_the_fragment(login):
+    browser, codes = login
+    state = _start_login(browser)
+    assert browser.cookies["oauth_state"] == state
+    response = browser.get("/auth/callback", params={"code": "c1", "state": state})
+    assert response.headers["location"] == "http://front/auth/callback#token=jwt123"
+    assert codes == ["c1"]
+    assert "oauth_state" not in browser.cookies
+
+
+@pytest.mark.parametrize("params", [
+    {"code": "c1", "state": "wrong"}, {"code": "c1", "state": "é"}, {"code": "c1"},
+    {"state": "right"}, {"error": "access_denied", "state": "right"},
+])
+def test_login_with_a_bad_state_or_no_code_never_calls_github(login, params):
+    browser, codes = login
+    state = _start_login(browser)
+    if params.get("state") == "right":
+        params = dict(params, state=state)
+    response = browser.get("/auth/callback", params=params)
+    assert response.headers["location"] == "http://front/login?error=auth_failed"
+    assert codes == []
+    assert "oauth_state" not in browser.cookies
+
+
+def test_a_prepared_callback_link_does_not_log_in_a_browser_without_the_cookie(login):
+    browser, codes = login
+    response = browser.get("/auth/callback", params={"code": "c1", "state": "s1"})
+    assert response.headers["location"] == "http://front/login?error=auth_failed"
+    assert codes == []
+
+
+@pytest.mark.parametrize("scheme,secure", [("http", False), ("https", True)])
+def test_the_state_cookie_attributes(login, monkeypatch, scheme, secure):
+    browser, _ = login
+    monkeypatch.setattr(get_settings(), "github_callback_url", scheme + "://testserver/auth/callback")
+    cookie = browser.get("/auth/github").headers["set-cookie"].lower()
+    for part in ("httponly", "samesite=lax", "path=/", "max-age=600"):
+        assert part in cookie
+    assert ("; secure" in cookie) == secure
 
 
 # ─── Repos on the in-memory database ───────────────────────────────────────────
@@ -68,6 +126,18 @@ def client(memory_db, monkeypatch):
         user = session.get(db.User, "u1")
     monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: user)
     return TestClient(app)
+
+
+@pytest.mark.parametrize("git_url,status,runs", [
+    ("https://github.com/a/new", 202, 1), ("https://evil.example.com/a/new", 400, 0),
+])
+def test_only_a_valid_link_uses_up_an_indexing_run(client, monkeypatch, git_url, status, runs):
+    from app.services import ingestion_service
+
+    monkeypatch.setattr(ingestion_service, "run_ingestion", lambda repo_id: None)
+    assert client.post("/repos", json={"git_url": git_url}).status_code == status
+    with db.SessionLocal() as session:
+        assert session.query(db.UsageEvent).filter_by(user_id="u1", kind="index").count() == runs
 
 
 def test_files_endpoint(client):

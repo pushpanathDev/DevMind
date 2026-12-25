@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException
 from fastapi.responses import RedirectResponse, StreamingResponse
 from sqlalchemy import select
 
@@ -94,19 +95,36 @@ def _question_limit_error(user_id: str, mode: str) -> str | None:
 
 @router.get("/auth/github", tags=["auth"])
 def github_login() -> RedirectResponse:
-    return RedirectResponse(url=get_github_oauth_url())
+    # The callback only accepts the state of this browser, so a prepared link cannot log it in.
+    state = secrets.token_urlsafe(32)
+    response = RedirectResponse(url=get_github_oauth_url(state))
+    response.set_cookie(
+        "oauth_state", state, max_age=600, path="/", httponly=True, samesite="lax",
+        secure=get_settings().github_callback_url.startswith("https"),
+    )
+    return response
 
 
 @router.get("/auth/callback", tags=["auth"])
-def github_callback(code: str) -> RedirectResponse:
+def github_callback(
+    code: str | None = None,
+    state: str | None = None,
+    oauth_state: str | None = Cookie(None),
+) -> RedirectResponse:
+    frontend_url = get_settings().frontend_url.rstrip("/")
+    # No code: the user pressed Cancel on GitHub. Bytes, because compare_digest refuses non-ASCII text.
+    if (not code or not state or not oauth_state
+            or not secrets.compare_digest(state.encode(), oauth_state.encode())):
+        response = RedirectResponse(url=f"{frontend_url}/login?error=auth_failed")
+        response.delete_cookie("oauth_state", path="/")
+        return response
     github_token = exchange_github_code(code)
     profile = get_github_user(github_token)
     user = create_or_update_user(profile)
     token = create_jwt(user.id)
-    settings = get_settings()
-    return RedirectResponse(
-        url=f"{settings.frontend_url.rstrip('/')}/auth/callback#token={token}"
-    )
+    response = RedirectResponse(url=f"{frontend_url}/auth/callback#token={token}")
+    response.delete_cookie("oauth_state", path="/")
+    return response
 
 
 @router.get("/auth/me", response_model=UserOut, tags=["auth"])
@@ -135,11 +153,13 @@ def ingest_repo(payload: IngestRequest, background: BackgroundTasks, current_use
         limits.check_repo_limit(session, current_user.id)
         limits.check_index_limits(session, current_user.id)
         limits.check_indexing_free(session)
-        limits.record_usage(session, current_user.id, "index")
     try:
         repo = ingestion_service.create_repo(payload.git_url, current_user.id)
     except UnsafeUrlError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Counted after the repo exists, so an invalid link costs nothing.
+    with SessionLocal() as session:
+        limits.record_usage(session, current_user.id, "index")
     background.add_task(ingestion_service.run_ingestion, repo["id"])
     return RepoOut(**repo)
 
@@ -384,12 +404,15 @@ async def stream_conversation_query(
         contexts: list[dict] = []
         confidence: float | None = None
         step_count = 0
+        failed = False          # an error or rate_limit event was sent
+        interrupted = True      # until the answer is done without a failure
         assistant_saved = False
 
         async def save_assistant() -> None:
             nonlocal assistant_saved
             if assistant_saved:
                 return
+            assistant_saved = True      # before the save, because the browser can leave while it runs
             answer_text = "".join(full_answer)
             if answer_text:
                 await asyncio.to_thread(
@@ -401,8 +424,8 @@ async def stream_conversation_query(
                     step_count=step_count,
                     contexts=contexts,
                     confidence=confidence,
+                    interrupted=interrupted,
                 )
-            assistant_saved = True
 
         try:
             async for event in query_service.astream_answer_question(
@@ -424,7 +447,10 @@ async def stream_conversation_query(
                 elif event["type"] == "replace":
                     # Same answer with citations fixed: save this version.
                     full_answer[:] = [event.get("text", "")]
+                elif event["type"] in ("error", "rate_limit"):
+                    failed = True
                 elif event["type"] == "done":
+                    interrupted = failed
                     # Save before the client sees "done", so a refresh finds the contexts.
                     await save_assistant()
                 yield _sse(event)
