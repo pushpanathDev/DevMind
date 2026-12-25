@@ -1,6 +1,6 @@
-import type { FilmRepo, Piece } from "./data";
+import type { FilmRepo, Line, Piece } from "./data";
 import { COLORS, GROUP_COLORS, blankMarks, clamp, cycle, ease, mix } from "./draw";
-import { colorByDepth, drawArrows, hideLooseLines, placeDots, turnGlobe } from "./globe";
+import { colorByDepth, drawArrows, placeDots, placeLooseLines, turnGlobe } from "./globe";
 import { drawGlobeNames, type NameMemory } from "./labels";
 import { UNITS, type Film, type Scene } from "./scene";
 
@@ -30,6 +30,10 @@ export function connectScene(film: Film, repo: FilmRepo): Scene {
   let main: Piece | null = null;
   let visible = 0;
   let radius = 1;
+  const loose: Line[] = [];
+  for (const line of repo.lines) {
+    if (!line.piece) loose.push(line);
+  }
 
   const project = (piece: Piece, factor: number) => {
     const [x, y, z] = piece.place ?? piece.start;
@@ -154,7 +158,7 @@ export function connectScene(film: Film, repo: FilmRepo): Scene {
         piece.color = GROUP_COLORS[piece.group];
         placeDots(film, goal, piece, 0.6, colorByDepth(film, piece.color));
       }
-      hideLooseLines(film, repo, goal);
+      placeLooseLines(film, repo, goal, radius, loose);
       scene.fade = 1 - 0.6 * visible;
     },
     under(t) {

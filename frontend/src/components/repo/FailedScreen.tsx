@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PathText } from "@/components/PathText";
 import type { Repo } from "@/lib/types";
 
 interface Props {
@@ -13,7 +14,7 @@ export function FailedScreen({ repo, reindexing, reindexError, onReindex }: Prop
   return (
     <main className="flex flex-1 flex-col gap-11 px-page pb-11 pt-[clamp(24px,4vw,60px)]">
       <h1 className="break-words text-[clamp(40px,5.8vw,84px)] font-bold leading-[.98] tracking-[-0.045em]">
-        Could not read {repo.name}
+        Could not read <PathText text={repo.name} />
       </h1>
 
       <div className="flex flex-col gap-2 border-y border-[#22272d] px-[18px] py-[17px]">

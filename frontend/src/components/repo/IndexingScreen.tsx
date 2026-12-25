@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import { Logo } from "@/components/Logo";
+import { PathText } from "@/components/PathText";
 import type { RepoFilm } from "@/hooks/useRepoFilm";
 import type { IndexCounts } from "@/hooks/useRepoStatus";
 import type { FilmPlayer, FilmView } from "@/lib/film/player";
@@ -159,7 +160,7 @@ export function IndexingScreen({ repo, activeStep, counts, learned, film, onOpen
           </Link>
         </div>
 
-        <h1 className="break-words text-[34px] font-bold leading-[1.05] tracking-[-0.03em]">{repo.name}</h1>
+        <h1 className="break-words text-[34px] font-bold leading-[1.05] tracking-[-0.03em]"><PathText text={repo.name} /></h1>
         <p role="status" className="mb-[18px] mt-2 text-dm-text-2">{note}</p>
 
         <ol aria-label="Steps" className="-mx-2">

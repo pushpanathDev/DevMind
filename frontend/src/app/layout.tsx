@@ -30,7 +30,8 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${schibstedGrotesk.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen bg-dm-base text-dm-text-1 font-sans antialiased">
+      {/* Browser extensions add attributes to <body> before React starts. */}
+      <body className="min-h-screen bg-dm-base text-dm-text-1 font-sans antialiased" suppressHydrationWarning>
         <UserProvider>
           <AuthGuard>{children}</AuthGuard>
         </UserProvider>

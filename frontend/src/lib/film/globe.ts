@@ -1,4 +1,4 @@
-import type { FilmRepo, Piece, Vector } from "./data";
+import type { FilmRepo, Line, Piece, Vector } from "./data";
 import { BLUE, COLORS, FAINT, FULL_TURN, GOLDEN, GREY, GROUP_COLORS, mix, type Marks } from "./draw";
 import type { Film } from "./scene";
 
@@ -11,6 +11,10 @@ const TOWARDS_VIEWER = 0.63;
 /** While no point is shown the globe turns by this angle in a second, and has this tilt. */
 const TURN_SPEED = 0.24;
 const REST_TILT = 0.26;
+/** With fewer pieces than this they do not look like a globe, so the loose lines form its surface. */
+const FEW_PIECES = 120;
+/** The surface gets at most this many of the loose lines. */
+const MOST_SURFACE_LINES = 1400;
 
 /** The camera of the last two scenes, which turns round the globe. */
 export interface Globe {
@@ -83,6 +87,26 @@ export function hideLooseLines(film: Film, repo: FilmRepo, goal: Marks) {
     goal.y[i] = film.camera.midY;
     goal.w[i] = goal.h[i] = goal.rise[i] = 0;
     goal.color[i] = GREY + FAINT;
+  }
+}
+
+/** In a small repo the lines outside every function become the surface of the globe. The others stay hidden. */
+export function placeLooseLines(film: Film, repo: FilmRepo, goal: Marks, radius: number, loose: Line[]) {
+  hideLooseLines(film, repo, goal);
+  if (repo.pieces.length >= FEW_PIECES) return;
+  const { camera } = film;
+  const step = Math.max(1, Math.ceil(loose.length / MOST_SURFACE_LINES));
+  const count = Math.ceil(loose.length / step);
+  for (let n = 0; n < count; n++) {
+    const y = 1 - (2 * (n + 0.5)) / count;
+    const around = Math.sqrt(1 - y * y);
+    const angle = n * GOLDEN;
+    camera.project(Math.cos(angle) * around * radius, y * radius, Math.sin(angle) * around * radius);
+    const i = loose[n * step].index;
+    goal.x[i] = camera.x;
+    goal.y[i] = camera.y;
+    goal.w[i] = goal.h[i] = 1.8 * camera.size;
+    goal.color[i] = colorByDepth(film, BLUE);
   }
 }
 
