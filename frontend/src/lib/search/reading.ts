@@ -42,36 +42,36 @@ interface CodeView {
 }
 
 /** The dark paper, and on it the old code of a card that grows. Nothing after it is drawn outside of the paper. */
-function drawPaper(g: CanvasRenderingContext2D, area: Area, reading: Reading, way: number, t: number, alpha: number) {
+function drawPaper(ctx: CanvasRenderingContext2D, area: Area, reading: Reading, way: number, t: number, alpha: number) {
   const { x, y, width, height } = area;
-  g.globalAlpha = alpha * (reading.from ? 1 : clamp(t / 0.15));
-  const paper = g.createLinearGradient(0, y, 0, y + height);
+  ctx.globalAlpha = alpha * (reading.from ? 1 : clamp(t / 0.15));
+  const paper = ctx.createLinearGradient(0, y, 0, y + height);
   paper.addColorStop(0, way < 1 ? "#1a2331" : "#121923");
   paper.addColorStop(1, "#0c1118");
-  g.fillStyle = paper;
-  g.beginPath();
-  g.roundRect(x, y, width, height, 12 * (1 - way));
-  g.fill();
-  g.strokeStyle = `rgba(160,205,255,${0.34 * (1 - way)})`;
-  g.lineWidth = 1;
-  g.stroke();
-  g.clip();
+  ctx.fillStyle = paper;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, 12 * (1 - way));
+  ctx.fill();
+  ctx.strokeStyle = `rgba(160,205,255,${0.34 * (1 - way)})`;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.clip();
   if (!reading.sheet || !reading.from) return;
   // The old code of the card keeps its size and fades.
   const { left, leftTop, leftBottom, right } = reading.from;
   const bottom = y + (leftBottom - leftTop);
   const place = { left: x, leftTop: y, leftBottom: bottom, right: x + right - left, rightTop: y, rightBottom: bottom };
-  drawInto(g, reading.sheet, place, alpha * (1 - clamp(t / 0.3)));
+  drawInto(ctx, reading.sheet, place, alpha * (1 - clamp(t / 0.3)));
 }
 
 /** The lines of code. Each one lights up when the light gets to it, and stays lit. */
-function drawRows(g: CanvasRenderingContext2D, fonts: Fonts, area: Area, code: CodeView, t: number, alpha: number) {
+function drawRows(ctx: CanvasRenderingContext2D, fonts: Fonts, area: Area, code: CodeView, t: number, alpha: number) {
   const { x, y, width, height } = area;
   const { rows, small, rowHeight, top, slide, light } = code;
   const left = small ? 38 : 66;
   const visible = clamp((t - 0.28) / 0.3) * alpha;
-  setCodeFont(g, fonts, small ? 9.4 : 13.2);
-  g.textBaseline = "middle";
+  setCodeFont(ctx, fonts, small ? 9.4 : 13.2);
+  ctx.textBaseline = "middle";
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -82,54 +82,55 @@ function drawRows(g: CanvasRenderingContext2D, fonts: Fonts, area: Area, code: C
     // Quick at first, then slow.
     const lit = 1 - Math.pow(1 - since, 4);
     if (lit > 0) {
-      const glow = g.createLinearGradient(x, 0, x + width, 0);
+      const glow = ctx.createLinearGradient(x, 0, x + width, 0);
       glow.addColorStop(0, "rgba(140,200,255,.2)");
       glow.addColorStop(0.75, "rgba(140,200,255,.05)");
       glow.addColorStop(1, "rgba(140,200,255,0)");
-      g.globalAlpha = lit * alpha;
-      g.fillStyle = glow;
+      ctx.globalAlpha = lit * alpha;
+      ctx.fillStyle = glow;
       // A little higher than the line, so that no dark gaps are left between the lines.
-      g.fillRect(x, middle - rowHeight / 2, width * lit, rowHeight + 0.5);
-      g.fillStyle = "#d6ecff";
-      g.fillRect(x, middle - rowHeight / 2, small ? 3 : 4, rowHeight + 0.5);
+      ctx.fillRect(x, middle - rowHeight / 2, width * lit, rowHeight + 0.5);
+      ctx.fillStyle = "#d6ecff";
+      ctx.fillRect(x, middle - rowHeight / 2, small ? 3 : 4, rowHeight + 0.5);
     }
-    g.globalAlpha = visible * mix(0.6, 1, lit);
-    g.fillStyle = lit > 0.4 ? "#8cc8ff" : "#57616f";
-    g.textAlign = "right";
-    if (row.number !== null) g.fillText(String(row.number), x + left - 16, middle);
-    g.textAlign = "left";
-    drawCode(g, row, x + left + lit * (small ? 3 : 6), middle, lit > 0.4);
+    ctx.globalAlpha = visible * mix(0.6, 1, lit);
+    ctx.fillStyle = lit > 0.4 ? "#8cc8ff" : "#57616f";
+    ctx.textAlign = "right";
+    if (row.number !== null) ctx.fillText(String(row.number), x + left - 16, middle);
+    ctx.textAlign = "left";
+    drawCode(ctx, row, x + left + lit * (small ? 3 : 6), middle, lit > 0.4);
   }
 
   // Long lines fade out at the right side.
-  const side = g.createLinearGradient(x + width - 60, 0, x + width, 0);
+  const side = ctx.createLinearGradient(x + width - 60, 0, x + width, 0);
   side.addColorStop(0, "rgba(14,20,28,0)");
   side.addColorStop(1, "rgba(14,20,28,1)");
-  g.globalAlpha = visible;
-  g.fillStyle = side;
-  g.fillRect(x + width - 60, y, 60, height);
+  ctx.globalAlpha = visible;
+  ctx.fillStyle = side;
+  ctx.fillRect(x + width - 60, y, 60, height);
 }
 
 /** The light that runs down the code: once bright, then again and again but weaker. */
-function drawBeam(g: CanvasRenderingContext2D, { x, width }: Area, code: CodeView, t: number, alpha: number) {
+function drawBeam(ctx: CanvasRenderingContext2D, { x, width }: Area, code: CodeView, t: number, alpha: number) {
   const { rows, rowHeight, top, slide, light } = code;
   const again = ((t - LIGHT_START) % AGAIN_SECONDS) / LIGHT_SECONDS;
   const way = light < 1 ? light : again;
   if (way <= 0 || way >= 1) return;
   const beam = top + slide + way * rows.length * rowHeight;
-  const tail = g.createLinearGradient(0, beam - 70, 0, beam);
+  const tail = ctx.createLinearGradient(0, beam - 70, 0, beam);
   tail.addColorStop(0, "rgba(140,200,255,0)");
   tail.addColorStop(1, "rgba(140,200,255,.16)");
-  g.globalAlpha = Math.sin(way * Math.PI) * alpha * (light < 1 ? 1 : 0.45);
-  g.fillStyle = tail;
-  g.fillRect(x, beam - 70, width, 70);
-  g.fillStyle = "#d6ecff";
-  g.fillRect(x, beam, width, 1.4);
+  ctx.globalAlpha = Math.sin(way * Math.PI) * alpha * (light < 1 ? 1 : 0.45);
+  ctx.fillStyle = tail;
+  ctx.fillRect(x, beam - 70, width, 70);
+  ctx.fillStyle = "#d6ecff";
+  ctx.fillRect(x, beam, width, 1.4);
 }
 
 /** t is the time in seconds since the reading started, alpha how visible it is, still that nothing moves. */
 export function drawReading(
-  g: CanvasRenderingContext2D, camera: Camera, fonts: Fonts, reading: Reading, t: number, alpha: number, still: boolean,
+  ctx: CanvasRenderingContext2D, camera: Camera, fonts: Fonts, reading: Reading,
+  t: number, alpha: number, still: boolean,
 ) {
   if (alpha <= 0) return;
   const { width, height, small } = camera;
@@ -153,10 +154,10 @@ export function drawReading(
   const slide = (1 - ease((t - 0.25) / 0.8)) * rowHeight * (reading.grown ? 3 : 7) - overflow * ease(light);
   const code = { rows, small, rowHeight, top: y + above, slide, light };
 
-  g.save();
-  if (!reading.grown) drawGlow(g, quad, (1 - way) * alpha);
-  drawPaper(g, area, reading, way, t, alpha);
-  drawRows(g, fonts, area, code, t, alpha);
-  if (!still) drawBeam(g, area, code, t, alpha);
-  g.restore();
+  ctx.save();
+  if (!reading.grown) drawGlow(ctx, quad, (1 - way) * alpha);
+  drawPaper(ctx, area, reading, way, t, alpha);
+  drawRows(ctx, fonts, area, code, t, alpha);
+  if (!still) drawBeam(ctx, area, code, t, alpha);
+  ctx.restore();
 }

@@ -66,70 +66,70 @@ const CODE_COLORS: Record<CodeKind, string> = {
 };
 
 /** Draws one line of code in its colours. The plain parts of a lit line are white. */
-export function drawCode(g: CanvasRenderingContext2D, row: CodeRow, x: number, y: number, lit: boolean) {
+export function drawCode(ctx: CanvasRenderingContext2D, row: CodeRow, x: number, y: number, lit: boolean) {
   for (const { kind, text } of row.parts) {
-    g.fillStyle = lit && kind === "plain" ? "#fff" : CODE_COLORS[kind];
-    g.fillText(text, x, y);
-    x += g.measureText(text).width;
+    ctx.fillStyle = lit && kind === "plain" ? "#fff" : CODE_COLORS[kind];
+    ctx.fillText(text, x, y);
+    x += ctx.measureText(text).width;
   }
 }
 
 /** Sets the font for code. A little space between the letters keeps != from becoming one sign. */
-export function setCodeFont(g: CanvasRenderingContext2D, fonts: Fonts, size: number) {
-  g.font = `${size}px ${fonts.mono}`;
-  g.letterSpacing = "0.01px";
+export function setCodeFont(ctx: CanvasRenderingContext2D, fonts: Fonts, size: number) {
+  ctx.font = `${size}px ${fonts.mono}`;
+  ctx.letterSpacing = "0.01px";
 }
 
 /** The text, cut at the end if it is too long. */
-function cutText(g: CanvasRenderingContext2D, text: string, width: number): string {
-  if (g.measureText(text).width <= width) return text;
+function cutText(ctx: CanvasRenderingContext2D, text: string, width: number): string {
+  if (ctx.measureText(text).width <= width) return text;
   let end = text.length;
-  while (end > 1 && g.measureText(`${text.slice(0, end)}…`).width > width) end--;
+  while (end > 1 && ctx.measureText(`${text.slice(0, end)}…`).width > width) end--;
   return `${text.slice(0, end)}…`;
 }
 
-function drawHeader(g: CanvasRenderingContext2D, piece: Piece, fonts: Fonts) {
-  g.font = `700 15.5px ${fonts.sans}`;
-  g.fillStyle = "#fff";
-  const name = cutText(g, piece.name, WIDTH - 36);
-  g.fillText(name, 18, 20);
-  const nameEnd = 18 + g.measureText(name).width;
+function drawHeader(ctx: CanvasRenderingContext2D, piece: Piece, fonts: Fonts) {
+  ctx.font = `700 15.5px ${fonts.sans}`;
+  ctx.fillStyle = "#fff";
+  const name = cutText(ctx, piece.name, WIDTH - 36);
+  ctx.fillText(name, 18, 20);
+  const nameEnd = 18 + ctx.measureText(name).width;
 
   const file = fileName(piece.file);
   if (!file || file === piece.name) return;
   const place = `${file}:${piece.call ?? piece.start}`;
-  g.font = `500 13.5px ${fonts.sans}`;
-  g.fillStyle = "#8f9bab";
-  if (nameEnd + 20 + g.measureText(place).width > WIDTH - 18) return;
-  g.textAlign = "right";
-  g.fillText(place, WIDTH - 18, 20);
-  g.textAlign = "left";
+  ctx.font = `500 13.5px ${fonts.sans}`;
+  ctx.fillStyle = "#8f9bab";
+  if (nameEnd + 20 + ctx.measureText(place).width > WIDTH - 18) return;
+  ctx.textAlign = "right";
+  ctx.fillText(place, WIDTH - 18, 20);
+  ctx.textAlign = "left";
 }
 
 /** Draws one line of a sheet: its number and its code, or a bar for it. A line that calls is lit. */
-function drawRow(g: CanvasRenderingContext2D, row: CodeRow, fonts: Fonts, top: number, calls: boolean, asBars: boolean) {
+function drawRow(ctx: CanvasRenderingContext2D, row: CodeRow, fonts: Fonts, top: number, calls: boolean, asBars: boolean) {
   const y = top + ROW_HEIGHT / 2;
   if (calls) {
-    g.fillStyle = "rgba(140,200,255,.13)";
-    g.fillRect(0, top, WIDTH, ROW_HEIGHT);
-    g.fillStyle = "#8cc8ff";
-    g.fillRect(0, top, 3, ROW_HEIGHT);
+    ctx.fillStyle = "rgba(140,200,255,.13)";
+    ctx.fillRect(0, top, WIDTH, ROW_HEIGHT);
+    ctx.fillStyle = "#8cc8ff";
+    ctx.fillRect(0, top, 3, ROW_HEIGHT);
   }
-  setCodeFont(g, fonts, 12.2);
+  setCodeFont(ctx, fonts, 12.2);
   if (asBars) {
     const text = row.text.trim();
-    const letter = g.measureText("0").width;
-    g.fillStyle = "#8cc8ff";
-    g.globalAlpha = 0.85;
-    g.fillRect(52 + (row.text.length - row.text.trimStart().length) * letter, y - 2, text.length * letter, 4);
-    g.globalAlpha = 1;
+    const letter = ctx.measureText("0").width;
+    ctx.fillStyle = "#8cc8ff";
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(52 + (row.text.length - row.text.trimStart().length) * letter, y - 2, text.length * letter, 4);
+    ctx.globalAlpha = 1;
     return;
   }
-  g.fillStyle = "#57616f";
-  g.textAlign = "right";
-  if (row.number !== null) g.fillText(String(row.number), 40, y);
-  g.textAlign = "left";
-  drawCode(g, row, 52, y, calls);
+  ctx.fillStyle = "#57616f";
+  ctx.textAlign = "right";
+  if (row.number !== null) ctx.fillText(String(row.number), 40, y);
+  ctx.textAlign = "left";
+  drawCode(ctx, row, 52, y, calls);
 }
 
 /** Draws the code of a piece on a sheet, or only bars for it while the card is on its way. */
@@ -137,20 +137,20 @@ function drawSheet(piece: Piece, fonts: Fonts, asBars: boolean): HTMLCanvasEleme
   const canvas = document.createElement("canvas");
   canvas.width = WIDTH * SHARP;
   canvas.height = HEIGHT * SHARP;
-  const g = canvas.getContext("2d")!;
-  g.scale(SHARP, SHARP);
-  const paper = g.createLinearGradient(0, 0, 0, HEIGHT);
+  const ctx = canvas.getContext("2d")!;
+  ctx.scale(SHARP, SHARP);
+  const paper = ctx.createLinearGradient(0, 0, 0, HEIGHT);
   paper.addColorStop(0, "#1a2331");
   paper.addColorStop(1, "#10161f");
-  g.beginPath();
-  g.roundRect(0.5, 0.5, WIDTH - 1, HEIGHT - 1, 12);
-  g.fillStyle = paper;
-  g.fill();
-  g.save();
-  g.clip();
+  ctx.beginPath();
+  ctx.roundRect(0.5, 0.5, WIDTH - 1, HEIGHT - 1, 12);
+  ctx.fillStyle = paper;
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
 
-  g.textBaseline = "middle";
-  if (!asBars) drawHeader(g, piece, fonts);
+  ctx.textBaseline = "middle";
+  if (!asBars) drawHeader(ctx, piece, fonts);
   // A caller starts with the line that calls, because only its top is seen in the stack.
   let first = 0;
   for (let i = 0; i < piece.rows.length; i++) {
@@ -161,41 +161,41 @@ function drawSheet(piece: Piece, fonts: Fonts, asBars: boolean): HTMLCanvasEleme
     const top = HEADER + (i - first) * ROW_HEIGHT;
     if (top + ROW_HEIGHT / 2 > HEIGHT) break;
     const calls = piece.call !== null && row.number === piece.call;
-    drawRow(g, row, fonts, top, calls, asBars);
+    drawRow(ctx, row, fonts, top, calls, asBars);
   }
 
   // Long lines fade out at the right side.
-  const side = g.createLinearGradient(WIDTH - 70, 0, WIDTH, 0);
+  const side = ctx.createLinearGradient(WIDTH - 70, 0, WIDTH, 0);
   side.addColorStop(0, "rgba(18,25,36,0)");
   side.addColorStop(1, "rgba(18,25,36,1)");
-  g.fillStyle = side;
-  g.fillRect(WIDTH - 70, HEADER, 70, HEIGHT);
-  g.restore();
-  g.strokeStyle = "rgba(160,205,255,.34)";
-  g.beginPath();
-  g.roundRect(0.5, 0.5, WIDTH - 1, HEIGHT - 1, 12);
-  g.stroke();
+  ctx.fillStyle = side;
+  ctx.fillRect(WIDTH - 70, HEADER, 70, HEIGHT);
+  ctx.restore();
+  ctx.strokeStyle = "rgba(160,205,255,.34)";
+  ctx.beginPath();
+  ctx.roundRect(0.5, 0.5, WIDTH - 1, HEIGHT - 1, 12);
+  ctx.stroke();
   return canvas;
 }
 
 /** Draws a picture into a shape with upright sides, in strips, so that it can turn in space. */
-export function drawInto(g: CanvasRenderingContext2D, image: HTMLCanvasElement, quad: Quad, alpha: number) {
+export function drawInto(ctx: CanvasRenderingContext2D, image: HTMLCanvasElement, quad: Quad, alpha: number) {
   const { left, leftTop, leftBottom, right, rightTop, rightBottom } = quad;
   if (alpha <= 0 || right <= left) return;
   const flat = Math.abs(leftTop - rightTop) < 0.6 && Math.abs(leftBottom - rightBottom) < 0.6;
   const strips = flat ? 1 : 36;
   const width = (right - left) / strips;
-  g.globalAlpha = alpha;
+  ctx.globalAlpha = alpha;
   for (let i = 0; i < strips; i++) {
     // The middle of this strip, as a share of the width.
     const across = (i + 0.5) / strips;
     const top = mix(leftTop, rightTop, across);
-    g.drawImage(
+    ctx.drawImage(
       image, (image.width * i) / strips, 0, image.width / strips, image.height,
       left + width * i, top, width + (flat ? 0 : 0.7), mix(leftBottom, rightBottom, across) - top,
     );
   }
-  g.globalAlpha = 1;
+  ctx.globalAlpha = 1;
 }
 
 /** A shape on the way from a to b. */
@@ -257,22 +257,22 @@ function slotQuad(camera: Camera, slot: number, count: number): Quad {
 }
 
 /** The blue light under a card. */
-export function drawGlow(g: CanvasRenderingContext2D, quad: Quad, alpha: number) {
+export function drawGlow(ctx: CanvasRenderingContext2D, quad: Quad, alpha: number) {
   if (alpha <= 0) return;
   const x = (quad.left + quad.right) / 2;
   const y = quad.leftBottom;
   const w = quad.right - quad.left;
-  const glow = g.createRadialGradient(x, y, 0, x, y, Math.max(1, w * 0.62));
+  const glow = ctx.createRadialGradient(x, y, 0, x, y, Math.max(1, w * 0.62));
   glow.addColorStop(0, "rgba(84,140,255,.34)");
   glow.addColorStop(1, "rgba(84,140,255,0)");
-  g.save();
-  g.globalAlpha = alpha;
-  g.translate(0, y);
-  g.scale(1, 0.34);
-  g.translate(0, -y);
-  g.fillStyle = glow;
-  g.fillRect(x - w, y - w, 2 * w, 2 * w);
-  g.restore();
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(0, y);
+  ctx.scale(1, 0.34);
+  ctx.translate(0, -y);
+  ctx.fillStyle = glow;
+  ctx.fillRect(x - w, y - w, 2 * w, 2 * w);
+  ctx.restore();
 }
 
 /** Moves a card to where it is after this many seconds of the picture. */
@@ -296,41 +296,41 @@ export function moveCard(camera: Camera, card: Card, seconds: number) {
   card.detail = clamp((way - 0.5) / 0.4);
 }
 
-export function drawCard(g: CanvasRenderingContext2D, card: Card, fonts: Fonts) {
+export function drawCard(ctx: CanvasRenderingContext2D, card: Card, fonts: Fonts) {
   if (card.alpha <= 0) return;
-  drawGlow(g, card.quad, 0.9 * card.alpha * card.detail);
+  drawGlow(ctx, card.quad, 0.9 * card.alpha * card.detail);
   if (card.detail < 1) {
     card.bars ??= drawSheet(card.piece, fonts, true);
-    drawInto(g, card.bars, card.quad, card.alpha * (1 - clamp((card.detail - 0.15) / 0.85)));
+    drawInto(ctx, card.bars, card.quad, card.alpha * (1 - clamp((card.detail - 0.15) / 0.85)));
   }
   if (card.detail > 0) {
     card.sheet ??= drawSheet(card.piece, fonts, false);
-    drawInto(g, card.sheet, card.quad, card.alpha * card.detail);
+    drawInto(ctx, card.sheet, card.quad, card.alpha * card.detail);
   }
 }
 
 /** A light that runs through the stack once: from the callers to the function, or from it to what it calls. */
-export function drawPulse(g: CanvasRenderingContext2D, camera: Camera, cards: Card[], callers: boolean, seconds: number) {
+export function drawPulse(ctx: CanvasRenderingContext2D, camera: Camera, cards: Card[], callers: boolean, seconds: number) {
   const way = (seconds - 1.75) / 0.7;
   if (way <= 0 || way >= 1.35) return;
-  g.globalCompositeOperation = "lighter";
-  g.strokeStyle = "#bfe0ff";
-  g.lineWidth = 2.5;
-  g.shadowColor = "#8cc8ff";
-  g.shadowBlur = 22;
+  ctx.globalCompositeOperation = "lighter";
+  ctx.strokeStyle = "#bfe0ff";
+  ctx.lineWidth = 2.5;
+  ctx.shadowColor = "#8cc8ff";
+  ctx.shadowBlur = 22;
   for (const { slot, count, leaving } of cards) {
     if (leaving || count < 2) continue;
     const turn = callers ? count - 1 - slot : slot;
     const bright = clamp(1 - Math.abs(way * 3.2 - turn) / 0.9);
     if (bright <= 0) continue;
     const { left, leftTop, leftBottom, right } = slotQuad(camera, slot, count);
-    g.globalAlpha = bright * 0.9;
-    g.beginPath();
+    ctx.globalAlpha = bright * 0.9;
+    ctx.beginPath();
     // Of a card behind another one only the top is seen.
     const below = slot > 0 ? slotQuad(camera, slot - 1, count).leftTop : leftBottom;
-    g.roundRect(left, leftTop, right - left, below - leftTop, 12);
-    g.stroke();
+    ctx.roundRect(left, leftTop, right - left, below - leftTop, 12);
+    ctx.stroke();
   }
-  g.shadowBlur = 0;
-  g.globalCompositeOperation = "source-over";
+  ctx.shadowBlur = 0;
+  ctx.globalCompositeOperation = "source-over";
 }

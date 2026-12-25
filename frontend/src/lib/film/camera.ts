@@ -50,12 +50,12 @@ export class Camera {
   }
 
   /** Adds a closed shape to the current path. */
-  trace(g: CanvasRenderingContext2D, points: [number, number, number][]) {
+  trace(ctx: CanvasRenderingContext2D, points: [number, number, number][]) {
     for (let i = 0; i < points.length; i++) {
       this.project(...points[i]);
-      if (i === 0) g.moveTo(this.x, this.y);
-      else g.lineTo(this.x, this.y);
+      if (i === 0) ctx.moveTo(this.x, this.y);
+      else ctx.lineTo(this.x, this.y);
     }
-    g.closePath();
+    ctx.closePath();
   }
 }

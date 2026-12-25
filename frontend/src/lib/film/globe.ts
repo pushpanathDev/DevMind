@@ -88,19 +88,19 @@ export function hideLooseLines(film: Film, repo: FilmRepo, goal: Marks) {
 
 /** A thin line from the middle to every piece, in the colour of the piece. */
 export function drawArrows(film: Film, repo: FilmRepo, alpha: number, reach: number) {
-  const { g } = film;
+  const { ctx } = film;
   const { midX, midY } = film.camera;
-  g.lineWidth = 1;
-  g.globalAlpha = alpha;
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = alpha;
   for (const color of [BLUE, ...GROUP_COLORS]) {
-    g.strokeStyle = COLORS[color];
-    g.beginPath();
+    ctx.strokeStyle = COLORS[color];
+    ctx.beginPath();
     for (const piece of repo.pieces) {
       if (piece.color !== color) continue;
-      g.moveTo(midX, midY);
-      g.lineTo(mix(midX, piece.px, reach), mix(midY, piece.py, reach));
+      ctx.moveTo(midX, midY);
+      ctx.lineTo(mix(midX, piece.px, reach), mix(midY, piece.py, reach));
     }
-    g.stroke();
+    ctx.stroke();
   }
-  g.globalAlpha = 1;
+  ctx.globalAlpha = 1;
 }

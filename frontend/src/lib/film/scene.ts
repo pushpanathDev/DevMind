@@ -11,7 +11,7 @@ export interface Learned {
 
 /** What every scene can use. */
 export interface Film {
-  g: CanvasRenderingContext2D;
+  ctx: CanvasRenderingContext2D;
   /** The font of the page. */
   font: string;
   camera: Camera;

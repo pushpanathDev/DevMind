@@ -9,7 +9,7 @@ export const SWING_START = 1.5;
 
 /** The sheet curls into a ball first, then every arrow swings to where its meaning points. */
 export function learnScene(film: Film, repo: FilmRepo): Scene {
-  const { g, camera, globe } = film;
+  const { ctx, camera, globe } = film;
   const goal = blankMarks(repo.lines.length);
   const memory: NameMemory = { first: null, y: new Map() };
   let example = -1;
@@ -96,25 +96,25 @@ export function learnScene(film: Film, repo: FilmRepo): Scene {
       const least = alike[alike.length - 1][1];
       const others = alike.map(([other]) => repo.pieces[other]);
 
-      g.lineCap = "round";
+      ctx.lineCap = "round";
       for (let i = 0; i < others.length; i++) {
         const other = others[i];
-        g.globalAlpha = visible * 0.8;
-        g.strokeStyle = COLORS[GROUP_COLORS[other.group]];
-        g.lineWidth = 1.2 + 3.4 * clamp((alike[i][1] - least) / (most - least + 0.02));
-        g.beginPath();
-        g.moveTo(camera.midX, camera.midY);
-        g.lineTo(other.px, other.py);
-        g.stroke();
+        ctx.globalAlpha = visible * 0.8;
+        ctx.strokeStyle = COLORS[GROUP_COLORS[other.group]];
+        ctx.lineWidth = 1.2 + 3.4 * clamp((alike[i][1] - least) / (most - least + 0.02));
+        ctx.beginPath();
+        ctx.moveTo(camera.midX, camera.midY);
+        ctx.lineTo(other.px, other.py);
+        ctx.stroke();
       }
-      g.globalAlpha = visible;
-      g.strokeStyle = "#fff";
-      g.lineWidth = 2.5;
-      g.beginPath();
-      g.moveTo(camera.midX, camera.midY);
-      g.lineTo(piece.px, piece.py);
-      g.stroke();
-      g.lineCap = "butt";
+      ctx.globalAlpha = visible;
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(camera.midX, camera.midY);
+      ctx.lineTo(piece.px, piece.py);
+      ctx.stroke();
+      ctx.lineCap = "butt";
 
       drawGlobeNames(film, memory, piece, others, visible);
       film.say(`${piece.name} and the code most like it. Thicker means more alike.`);

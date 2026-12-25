@@ -11,25 +11,25 @@ export interface Label {
 /** Names on the ground. One that would cover an earlier one is left out. */
 export function drawLabels(film: Film, labels: Label[], alpha: number) {
   if (alpha <= 0) return;
-  const { g } = film;
+  const { ctx } = film;
   const width = film.camera.width;
-  g.font = `600 ${width < 560 ? 12 : 14}px ${film.font}`;
-  g.textAlign = "center";
-  g.lineWidth = 4;
-  g.lineJoin = "round";
+  ctx.font = `600 ${width < 560 ? 12 : 14}px ${film.font}`;
+  ctx.textAlign = "center";
+  ctx.lineWidth = 4;
+  ctx.lineJoin = "round";
   const taken: { x: number; y: number; half: number }[] = [];
   for (const { text, x: wanted, y } of labels) {
-    const half = g.measureText(text).width / 2 + 7;
+    const half = ctx.measureText(text).width / 2 + 7;
     const x = Math.max(half, Math.min(width - half, wanted));
     if (taken.some((other) => Math.abs(other.x - x) < other.half + half && Math.abs(other.y - y) < 19)) continue;
     taken.push({ x, y, half });
-    g.globalAlpha = alpha;
-    g.strokeStyle = "rgba(10,11,14,.85)";
-    g.strokeText(text, x, y);
-    g.fillStyle = "#eceef2";
-    g.fillText(text, x, y);
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = "rgba(10,11,14,.85)";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = "#eceef2";
+    ctx.fillText(text, x, y);
   }
-  g.globalAlpha = 1;
+  ctx.globalAlpha = 1;
 }
 
 /** Where the names of one example stood in the last frame, so that they glide. */
@@ -52,15 +52,15 @@ function spreadNames(ys: number[], gap: number) {
 
 /** One name at this height, right (1) or left (-1) of the globe, with a line to its point. way is how far it is drawn. */
 function drawName(film: Film, piece: Piece, isMain: boolean, side: number, y: number, way: number) {
-  const { g, camera } = film;
+  const { ctx, camera } = film;
   const { width, midX, midY } = camera;
   const radius = camera.scale * 1.02;
   const small = width < 700;
 
   let size = small ? 13 : 16;
   if (isMain) size = small ? 15 : 20;
-  g.font = `${isMain ? 700 : 500} ${size}px ${film.font}`;
-  const textWidth = g.measureText(piece.name).width;
+  ctx.font = `${isMain ? 700 : 500} ${size}px ${film.font}`;
+  const textWidth = ctx.measureText(piece.name).width;
   // Outside the edge of the globe at this height, but inside the canvas.
   const edge = Math.sqrt(Math.max(0, radius * radius - (y - midY) ** 2));
   const away = Math.max(edge, Math.abs(piece.px - midX)) + (small ? 10 : 26);
@@ -73,38 +73,38 @@ function drawName(film: Film, piece: Piece, isMain: boolean, side: number, y: nu
   const long = Math.hypot(dx, dy) || 1;
   if (long > 14) {
     const end = 9 + (long - 9) * way;
-    g.globalAlpha = 0.55 * way;
-    g.strokeStyle = "#dfe5ee";
-    g.lineWidth = 1;
-    g.beginPath();
-    g.moveTo(piece.px + (dx / long) * 9, piece.py + (dy / long) * 9);
-    g.lineTo(piece.px + (dx / long) * end, piece.py + (dy / long) * end);
-    g.stroke();
+    ctx.globalAlpha = 0.55 * way;
+    ctx.strokeStyle = "#dfe5ee";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(piece.px + (dx / long) * 9, piece.py + (dy / long) * 9);
+    ctx.lineTo(piece.px + (dx / long) * end, piece.py + (dy / long) * end);
+    ctx.stroke();
   }
 
-  g.globalAlpha = way;
-  g.fillStyle = isMain ? "#fff" : COLORS[GROUP_COLORS[piece.group]];
-  g.beginPath();
-  g.arc(piece.px, piece.py, isMain ? 5 : 4, 0, 2 * Math.PI);
-  g.fill();
+  ctx.globalAlpha = way;
+  ctx.fillStyle = isMain ? "#fff" : COLORS[GROUP_COLORS[piece.group]];
+  ctx.beginPath();
+  ctx.arc(piece.px, piece.py, isMain ? 5 : 4, 0, 2 * Math.PI);
+  ctx.fill();
   if (isMain) {
-    g.globalAlpha = 0.5 * way;
-    g.strokeStyle = "#fff";
-    g.beginPath();
-    g.arc(piece.px, piece.py, 10, 0, 2 * Math.PI);
-    g.stroke();
-    g.globalAlpha = way;
+    ctx.globalAlpha = 0.5 * way;
+    ctx.strokeStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(piece.px, piece.py, 10, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.globalAlpha = way;
   }
 
-  g.textAlign = side > 0 ? "left" : "right";
-  g.textBaseline = "middle";
-  g.lineJoin = "round";
-  g.lineWidth = 5;
-  g.strokeStyle = "rgba(10,11,14,.8)";
-  g.strokeText(piece.name, x, y);
-  g.fillStyle = isMain ? "#fff" : "#c9d0da";
-  g.fillText(piece.name, x, y);
-  g.textBaseline = "alphabetic";
+  ctx.textAlign = side > 0 ? "left" : "right";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "rgba(10,11,14,.8)";
+  ctx.strokeText(piece.name, x, y);
+  ctx.fillStyle = isMain ? "#fff" : "#c9d0da";
+  ctx.fillText(piece.name, x, y);
+  ctx.textBaseline = "alphabetic";
 }
 
 /** Names just outside the globe, level with their points. The first one is the function being explained. */
@@ -114,7 +114,7 @@ export function drawGlobeNames(film: Film, memory: NameMemory, first: Piece, oth
     memory.y = new Map();
   }
   if (alpha <= 0) return;
-  const { g, camera } = film;
+  const { ctx, camera } = film;
   const { width, height, midX } = camera;
   const radius = camera.scale * 1.02;
   const gap = width < 700 ? 23 : 29;
@@ -141,5 +141,5 @@ export function drawGlobeNames(film: Film, memory: NameMemory, first: Piece, oth
       drawName(film, piece, piece === first, side, y, ease(clamp(alpha * 1.5 - i * 0.08)));
     }
   }
-  g.globalAlpha = 1;
+  ctx.globalAlpha = 1;
 }

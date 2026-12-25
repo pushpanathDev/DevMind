@@ -8,7 +8,7 @@ import { UNITS, type Film, type Scene } from "./scene";
  * Buildings unload from left to right into columns from left to right, so paths hardly cross.
  */
 export function splitScene(film: Film, repo: FilmRepo): Scene {
-  const { g, camera } = film;
+  const { ctx, camera } = film;
   const goal = blankMarks(repo.lines.length);
   const { width, height } = camera.box();
   const size = groundSize(camera);
@@ -94,7 +94,7 @@ export function splitScene(film: Film, repo: FilmRepo): Scene {
       drawGround(film, repo, 1 - ease(t / 2.2), 9);
       // The cards, first the dark ones and then those of the lit file.
       for (const isLit of [false, true]) {
-        g.beginPath();
+        ctx.beginPath();
         for (const piece of repo.pieces) {
           const way = clamp((piece.arrived - 0.7) / 0.3);
           if (way <= 0 || (lit === piece.file) !== isLit) continue;
@@ -104,12 +104,12 @@ export function splitScene(film: Film, repo: FilmRepo): Scene {
           const x = camera.x;
           const y = camera.y;
           camera.project(piece.cardX + halfWidth, piece.cardY - halfHeight, 0);
-          g.roundRect(x, y, Math.max(1, camera.x - x), Math.max(1, camera.y - y), 3);
+          ctx.roundRect(x, y, Math.max(1, camera.x - x), Math.max(1, camera.y - y), 3);
         }
-        g.globalAlpha = film.leaving;
-        g.fillStyle = isLit ? "#223247" : "#141820";
-        g.fill();
-        g.globalAlpha = 1;
+        ctx.globalAlpha = film.leaving;
+        ctx.fillStyle = isLit ? "#223247" : "#141820";
+        ctx.fill();
+        ctx.globalAlpha = 1;
       }
     },
     over(t) {

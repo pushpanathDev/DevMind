@@ -9,7 +9,7 @@ const lightAt = (t: number) => -1.5 + 3 * clamp((t - 0.9) / 2.7);
 
 /** Every file rises, line by line. */
 export function readScene(film: Film, repo: FilmRepo): Scene {
-  const { g, camera } = film;
+  const { ctx, camera } = film;
   const goal = blankMarks(repo.lines.length);
   const tallest = [...repo.files].sort((a, b) => b.rows - a.rows).slice(0, 9);
   let total = 0;
@@ -46,16 +46,16 @@ export function readScene(film: Film, repo: FilmRepo): Scene {
       const x = again ? -1.5 + 3 * (((t - 5.2) / 3.6) % 1) : lightAt(t);
       const alpha = again ? 0.4 : clamp((t - 0.6) / 0.4) * (1 - clamp((t - 3.5) / 0.3));
       if (alpha > 0) {
-        g.beginPath();
-        camera.trace(g, [[x, 0, -0.9], [x, 0, 0.9], [x, 0.86, 0.9], [x, 0.86, -0.9]]);
-        g.globalAlpha = 0.13 * alpha;
-        g.fillStyle = "#8cc8ff";
-        g.fill();
-        g.globalAlpha = 0.8 * alpha;
-        g.strokeStyle = "#d9eeff";
-        g.lineWidth = 1.2;
-        g.stroke();
-        g.globalAlpha = 1;
+        ctx.beginPath();
+        camera.trace(ctx, [[x, 0, -0.9], [x, 0, 0.9], [x, 0.86, 0.9], [x, 0.86, -0.9]]);
+        ctx.globalAlpha = 0.13 * alpha;
+        ctx.fillStyle = "#8cc8ff";
+        ctx.fill();
+        ctx.globalAlpha = 0.8 * alpha;
+        ctx.strokeStyle = "#d9eeff";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
       }
 
       const labels: Label[] = [];

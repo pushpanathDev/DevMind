@@ -32,49 +32,49 @@ export function pose(film: Film, index: number, t: number, seconds: number) {
 /** The grid, and the plots of the repo as far as they are drawn. */
 export function drawGround(film: Film, repo: FilmRepo | null, alpha: number, drawn: number) {
   if (alpha <= 0.01) return;
-  const { g, camera } = film;
-  g.lineWidth = 1;
-  g.strokeStyle = "#548cff";
-  g.globalAlpha = 0.1 * alpha;
-  g.beginPath();
+  const { ctx, camera } = film;
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "#548cff";
+  ctx.globalAlpha = 0.1 * alpha;
+  ctx.beginPath();
   for (let i = -10; i <= 10; i++) {
     camera.project(i * 0.16, 0, -1.1);
-    g.moveTo(camera.x, camera.y);
+    ctx.moveTo(camera.x, camera.y);
     camera.project(i * 0.16, 0, 1.1);
-    g.lineTo(camera.x, camera.y);
+    ctx.lineTo(camera.x, camera.y);
   }
   for (let i = -7; i <= 7; i++) {
     camera.project(-1.6, 0, i * 0.157);
-    g.moveTo(camera.x, camera.y);
+    ctx.moveTo(camera.x, camera.y);
     camera.project(1.6, 0, i * 0.157);
-    g.lineTo(camera.x, camera.y);
+    ctx.lineTo(camera.x, camera.y);
   }
-  g.stroke();
+  ctx.stroke();
 
-  g.strokeStyle = "#8cc8ff";
+  ctx.strokeStyle = "#8cc8ff";
   for (const plot of repo?.plots ?? []) {
     const way = ease(clamp((drawn - plot.depth * 0.13) / 0.5));
     if (!way) continue;
-    g.globalAlpha = alpha * (plot.isFile ? 0.34 : 0.75) * way;
+    ctx.globalAlpha = alpha * (plot.isFile ? 0.34 : 0.75) * way;
     const x1 = mix(plot.x0, plot.x1, way);
     const z0 = mix(plot.z1, plot.z0, way);
-    g.beginPath();
-    camera.trace(g, [[plot.x0, 0, plot.z1], [x1, 0, plot.z1], [x1, 0, z0], [plot.x0, 0, z0]]);
-    g.stroke();
+    ctx.beginPath();
+    camera.trace(ctx, [[plot.x0, 0, plot.z1], [x1, 0, plot.z1], [x1, 0, z0], [plot.x0, 0, z0]]);
+    ctx.stroke();
   }
-  g.globalAlpha = 1;
+  ctx.globalAlpha = 1;
 }
 
 /** A soft light that passes over the grid once every 3 seconds. */
 export function drawLight(film: Film) {
-  const { g, camera } = film;
+  const { ctx, camera } = film;
   camera.project(mix(-2.3, 2.3, (film.clock % 3) / 3), 0, 0);
   const radius = camera.scale * 0.7;
-  const glow = g.createRadialGradient(camera.x, camera.y, 0, camera.x, camera.y, radius);
+  const glow = ctx.createRadialGradient(camera.x, camera.y, 0, camera.x, camera.y, radius);
   glow.addColorStop(0, "rgba(140,200,255,.22)");
   glow.addColorStop(1, "rgba(140,200,255,0)");
-  g.fillStyle = glow;
-  g.fillRect(camera.x - radius, camera.y - radius, radius * 2, radius * 2);
+  ctx.fillStyle = glow;
+  ctx.fillRect(camera.x - radius, camera.y - radius, radius * 2, radius * 2);
 }
 
 /** The longest line of code that fits on a plot, the same as in search/buildings.ts. */

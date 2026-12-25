@@ -40,7 +40,7 @@ export interface FilmView {
 
 /** Plays the film of a repo on a canvas. It draws only while the tab is visible. */
 export class FilmPlayer implements Film {
-  readonly g: CanvasRenderingContext2D;
+  readonly ctx: CanvasRenderingContext2D;
   readonly font: string;
   readonly still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   readonly camera = new Camera();
@@ -84,7 +84,7 @@ export class FilmPlayer implements Film {
     private readonly onView: (view: FilmView) => void,
     private readonly onCaption: (caption: string) => void,
   ) {
-    this.g = canvas.getContext("2d")!;
+    this.ctx = canvas.getContext("2d")!;
     this.font = getComputedStyle(canvas).fontFamily;
     this.sizeWatch.observe(canvas);
     document.addEventListener("visibilitychange", this.handleVisibility);
@@ -241,7 +241,7 @@ export class FilmPlayer implements Film {
     this.camera.height = clientHeight;
     this.canvas.width = clientWidth * sharp;
     this.canvas.height = clientHeight * sharp;
-    this.g.setTransform(sharp, 0, 0, sharp, 0, 0);
+    this.ctx.setTransform(sharp, 0, 0, sharp, 0, 0);
     this.buildScenes();
     // A new size clears the canvas, so the frame is drawn before it is shown.
     this.draw();
@@ -262,9 +262,9 @@ export class FilmPlayer implements Film {
   }
 
   private draw() {
-    const { g, camera } = this;
-    g.globalAlpha = 1;
-    g.clearRect(0, 0, camera.width, camera.height);
+    const { ctx, camera } = this;
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, camera.width, camera.height);
     const age = this.clock - this.start;
     if (this.scene === GROUND) {
       pose(this, 0, 0, 1);
@@ -287,7 +287,7 @@ export class FilmPlayer implements Film {
     scene.move(t, age);
     scene.under(t, age);
     this.drawLines(scene, age);
-    g.globalAlpha = 1;
+    ctx.globalAlpha = 1;
     scene.over(t, age);
     const share = scene.progress(t);
     this.writeCounter(scene, share);
@@ -296,7 +296,7 @@ export class FilmPlayer implements Film {
 
   /** Moves every line towards its goal and draws them, one colour after another. */
   private drawLines(scene: Scene, age: number) {
-    const { g, now, from, used, buckets } = this;
+    const { ctx, now, from, used, buckets } = this;
     const goal = scene.goal;
     const lines = this.repo?.lines ?? [];
     used.fill(0);
@@ -314,28 +314,28 @@ export class FilmPlayer implements Film {
     }
 
     // Changing the colour is slow, so all lines of one colour are drawn together.
-    g.lineWidth = 1;
+    ctx.lineWidth = 1;
     for (let color = 0; color < COLORS.length; color++) {
       if (!used[color]) continue;
       const list = buckets[color];
-      g.globalAlpha = (color % FAINT === GREY ? 0.6 : 0.92) * (color >= FAINT ? 0.34 : 1) * scene.fade;
+      ctx.globalAlpha = (color % FAINT === GREY ? 0.6 : 0.92) * (color >= FAINT ? 0.34 : 1) * scene.fade;
       if (scene.strokes) {
-        g.strokeStyle = COLORS[color];
-        g.beginPath();
+        ctx.strokeStyle = COLORS[color];
+        ctx.beginPath();
         for (let j = 0; j < used[color]; j++) {
           const i = list[j];
           const w = now.w[i];
           const rise = now.rise[i];
           if (w * w + rise * rise <= 0.05) continue;
-          g.moveTo(now.x[i], now.y[i]);
-          g.lineTo(now.x[i] + w, now.y[i] + rise);
+          ctx.moveTo(now.x[i], now.y[i]);
+          ctx.lineTo(now.x[i] + w, now.y[i] + rise);
         }
-        g.stroke();
+        ctx.stroke();
       } else {
-        g.fillStyle = COLORS[color];
+        ctx.fillStyle = COLORS[color];
         for (let j = 0; j < used[color]; j++) {
           const i = list[j];
-          if (now.w[i] > 0.1) g.fillRect(now.x[i], now.y[i], now.w[i], now.h[i]);
+          if (now.w[i] > 0.1) ctx.fillRect(now.x[i], now.y[i], now.w[i], now.h[i]);
         }
       }
     }

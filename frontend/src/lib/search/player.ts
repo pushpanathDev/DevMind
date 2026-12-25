@@ -54,7 +54,7 @@ function swell(t: number): number {
 
 /** Plays the search on a canvas. Each picture goes on from what is on the screen. It draws only while the tab is visible. */
 export class SearchPlayer {
-  private readonly g: CanvasRenderingContext2D;
+  private readonly ctx: CanvasRenderingContext2D;
   private readonly fonts: Fonts;
   private readonly still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   private readonly camera = new Camera();
@@ -91,7 +91,7 @@ export class SearchPlayer {
   private readonly sizeWatch = new ResizeObserver(() => this.resize());
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    this.g = canvas.getContext("2d")!;
+    this.ctx = canvas.getContext("2d")!;
     const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
     this.fonts = { sans: getComputedStyle(canvas).fontFamily, mono: mono ? `${mono}, monospace` : "monospace" };
     this.sizeWatch.observe(canvas);
@@ -163,7 +163,7 @@ export class SearchPlayer {
     camera.height = clientHeight;
     this.canvas.width = clientWidth * sharp;
     this.canvas.height = clientHeight * sharp;
-    this.g.setTransform(sharp, 0, 0, sharp, 0, 0);
+    this.ctx.setTransform(sharp, 0, 0, sharp, 0, 0);
 
     const scale = (quad: Quad): Quad => ({
       left: quad.left * wide,
@@ -462,7 +462,7 @@ export class SearchPlayer {
   }
 
   private draw() {
-    const { g, camera, age } = this;
+    const { ctx, camera, age } = this;
     const { width, height } = camera;
     const { kind } = this.picture;
     this.moveLight();
@@ -472,15 +472,15 @@ export class SearchPlayer {
     const pose = this.pose();
     camera.look(this.still ? pose : { ...pose, yaw: pose.yaw + Math.sin(this.clock * 0.38) * 0.045 });
 
-    g.globalAlpha = 1;
-    g.clearRect(0, 0, width, height);
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, width, height);
     let covered = 0;
     if (kind === "read") covered = this.reading?.grown ? 1 : ease(age / 0.7);
     if (covered < 1) this.drawCity();
     if (covered > 0) {
-      g.globalAlpha = covered;
-      g.fillStyle = BLOCK;
-      g.fillRect(0, 0, width, height);
+      ctx.globalAlpha = covered;
+      ctx.fillStyle = BLOCK;
+      ctx.fillRect(0, 0, width, height);
     }
 
     for (const card of this.cards) moveCard(camera, card, age);
@@ -490,23 +490,23 @@ export class SearchPlayer {
       if (a.leaving !== b.leaving) return a.leaving ? 1 : -1;
       return b.slot - a.slot;
     });
-    for (const card of order) drawCard(g, card, this.fonts);
-    if (kind === "links") drawPulse(g, camera, this.cards, this.picture.callers, age);
+    for (const card of order) drawCard(ctx, card, this.fonts);
+    if (kind === "links") drawPulse(ctx, camera, this.cards, this.picture.callers, age);
 
     if (this.reading) {
       const seconds = this.still ? END : this.time - this.readingStart;
-      drawReading(g, camera, this.fonts, this.reading, seconds, 1, this.still);
+      drawReading(ctx, camera, this.fonts, this.reading, seconds, 1, this.still);
     }
     if (this.oldReading) {
       const seconds = this.time - this.oldReadingStart;
-      drawReading(g, camera, this.fonts, this.oldReading, seconds, 1 - ease(age / 0.4), this.still);
+      drawReading(ctx, camera, this.fonts, this.oldReading, seconds, 1 - ease(age / 0.4), this.still);
     }
-    g.globalAlpha = 1;
+    ctx.globalAlpha = 1;
   }
 
   private drawCity() {
-    const { g, camera, age, light } = this;
-    drawGround(g, camera, this.city.values());
+    const { ctx, camera, age, light } = this;
+    drawGround(ctx, camera, this.city.values());
 
     // The buildings that are far away come first.
     const order: { building: Building; depth: number }[] = [];
@@ -518,17 +518,17 @@ export class SearchPlayer {
     order.sort((a, b) => b.depth - a.depth);
     const allHits = [...this.oldHits, ...this.hits];
     for (const { building } of order) {
-      drawBuilding(g, camera, building);
+      drawBuilding(ctx, camera, building);
       for (const hit of allHits) {
-        if (hit.building === building) drawMatches(g, camera, hit);
+        if (hit.building === building) drawMatches(ctx, camera, hit);
       }
     }
 
     const gone = light.goneAt === null ? 0 : clamp((this.time - light.goneAt) / 0.3);
-    drawLight(g, camera, this.lightX(), 1 - gone);
-    drawCounts(g, camera, this.fonts.sans, this.oldHits);
-    drawCounts(g, camera, this.fonts.sans, this.hits);
-    for (const { from, to } of this.oldStreets) drawStreet(g, camera, from, to, 1, 1 - clamp(age / 0.3));
-    for (const { from, to, start } of this.streets) drawStreet(g, camera, from, to, ease((age - start) / 0.6), 1);
+    drawLight(ctx, camera, this.lightX(), 1 - gone);
+    drawCounts(ctx, camera, this.fonts.sans, this.oldHits);
+    drawCounts(ctx, camera, this.fonts.sans, this.hits);
+    for (const { from, to } of this.oldStreets) drawStreet(ctx, camera, from, to, 1, 1 - clamp(age / 0.3));
+    for (const { from, to, start } of this.streets) drawStreet(ctx, camera, from, to, ease((age - start) / 0.6), 1);
   }
 }
