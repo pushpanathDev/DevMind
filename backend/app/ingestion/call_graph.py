@@ -1,27 +1,20 @@
-"""Static call-graph extraction via tree-sitter AST walking.
+"""Find the calls between functions by reading the syntax tree (tree-sitter).
 
-For every source file we visit each function/method definition and record
-every call expression found inside it.  The result is a set of directed edges:
+Each call inside a function or method becomes one edge:
 
     caller_sym  ──calls──>  callee_sym
 
-Cross-file resolution: we build a symbol index from the chunk list
-({symbol_name: file_path}) so that when callee_sym matches a known symbol
-we can fill in callee_file.  Symbols that don't resolve (external libraries,
-dynamic calls) get callee_file=None — they are still stored so all
-outbound calls are kept.
+The code is only read, never run, so this is safe for any repo.
 
-Why static analysis instead of runtime tracing?
-  - Works with no execution environment.
-  - Safe on arbitrary user repos (no sandboxing needed).
-  - Instantaneous — no test harness overhead.
-  - Covers all code paths, not just the paths executed by a given test run.
+callee_file is the file that defines the called name. It is looked up by name
+in the chunks; a name that is not found there (a library, a dynamic call) gets
+None, and its edge is kept.
 
-Limitations (acceptable for Phase 2):
-  - Dynamic dispatch (virtual methods, duck-typed Python) is not resolved.
-  - Lambda / closure calls may be attributed to the enclosing scope.
-  - Callee resolution is best-effort: common names (e.g. `__init__`) may
-    resolve to the wrong file.
+Limits:
+  - Calls that are only known when the code runs (duck typing, virtual
+    methods) are not resolved.
+  - A call inside a lambda or closure may count for the function around it.
+  - Common names (e.g. `__init__`) may get the wrong file.
 """
 
 from __future__ import annotations
@@ -30,6 +23,7 @@ import logging
 import re
 
 from ..domain import Chunk
+from .chunker import _DEF_TYPES, _get_parser, _node_name, _node_text
 from .walker import SourceFile, read_text
 
 logger = logging.getLogger("devmind.call_graph")
@@ -56,48 +50,8 @@ _CALL_TYPES: dict[str, set[str]] = {
     "php":        {"function_call_expression", "member_call_expression"},
 }
 
-# ─── Definition node types (re-import from chunker to avoid duplication) ──────
-from .chunker import _DEF_TYPES, _get_parser, _node_name  # noqa: E402
-
 
 # ─── Callee name extraction ───────────────────────────────────────────────────
-
-def _get_root(tree):
-    """
-    Return the root Node from a tree-sitter Tree, handling API version differences.
-
-    tree-sitter older: Tree.root_node is a @property  → access directly
-    tree-sitter newer: Tree.root_node is a C method   → must call it: root_node()
-
-    Without this guard, the bound method object is passed into _walk where
-    node.type raises "'builtin_function_or_method' object has no attribute 'type'".
-    """
-    root = tree.root_node
-    return root() if callable(root) else root
-
-
-def _named_children(node) -> list:
-    """
-    Return the named children list, handling property vs method API versions.
-    """
-    children = node.named_children
-    return children() if callable(children) else children
-
-
-def _text(node) -> str | None:
-    """
-    Decode node.text safely across tree-sitter API versions.
-
-    tree-sitter < 0.24: node.text → bytes  (must .decode())
-    tree-sitter >= 0.24: node.text → str   (already decoded)
-    """
-    if node is None or node.text is None:
-        return None
-    t = node.text
-    if isinstance(t, bytes):
-        return t.decode("utf-8", errors="replace").strip()
-    return str(t).strip()
-
 
 def _callee_name(call_node, language: str) -> str | None:
     """
@@ -116,12 +70,12 @@ def _callee_name(call_node, language: str) -> str | None:
 
     if func is None:
         # Fallback: first named identifier child of the call node
-        for child in _named_children(call_node):
+        for child in call_node.named_children:
             if child.type in {
                 "identifier", "type_identifier", "simple_identifier",
                 "field_identifier", "property_identifier",
             }:
-                return _text(child)
+                return _node_text(child)
         return None
 
     ftype = func.type
@@ -132,7 +86,7 @@ def _callee_name(call_node, language: str) -> str | None:
         "field_identifier", "property_identifier",
         "constant", "self",
     }:
-        return _text(func)
+        return _node_text(func)
 
     # ── Member/attribute access: take the rightmost name part ─────────────────
     # Python  attribute         → fields: object, attribute
@@ -144,14 +98,13 @@ def _callee_name(call_node, language: str) -> str | None:
     for field_name in ("name", "attribute", "property", "field", "selector"):
         child = func.child_by_field_name(field_name)
         if child:
-            name = _text(child)
+            name = _node_text(child).strip()
             if name:
                 return name
 
     # Last-resort: last named child text
-    named = _named_children(func)
-    if named:
-        return _text(named[-1])
+    if func.named_children:
+        return _node_text(func.named_children[-1]).strip()
 
     return None
 
@@ -164,15 +117,15 @@ def _class_receiver(call_node) -> str | None:
     obj = func.child_by_field_name("object")
     if obj is None or obj.type != "identifier":
         return None
-    name = _text(obj)
-    return name if name and name[:1].isupper() else None
+    name = _node_text(obj)
+    return name if name[:1].isupper() else None
 
 
 # ─── AST walker ───────────────────────────────────────────────────────────────
 
 def _walk(
     node,
-    sf: SourceFile,
+    source_file: SourceFile,
     language: str,
     current_scope: str | None,
     resolve,
@@ -200,16 +153,16 @@ def _walk(
     if ntype in call_types and scope_name:
         callee = _callee_name(node, language)
         if callee and callee != scope_name:  # skip trivial self-recursion
-            key = (sf.rel_path, scope_name, callee, "call")
+            key = (source_file.rel_path, scope_name, callee, "call")
             if key not in edges:
                 # BranchSpec.from_path(...): resolve through the class first.
                 receiver = _class_receiver(node)
                 callee_file = (
-                    resolve(f"{receiver}.{callee}", sf.rel_path) or resolve(receiver, sf.rel_path)
+                    resolve(f"{receiver}.{callee}", source_file.rel_path) or resolve(receiver, source_file.rel_path)
                     if receiver else None
-                ) or resolve(callee, sf.rel_path)
+                ) or resolve(callee, source_file.rel_path)
                 edges[key] = {
-                    "caller_file": sf.rel_path,
+                    "caller_file": source_file.rel_path,
                     "caller_sym":  scope_name,
                     "callee_sym":  callee,
                     "callee_file": callee_file,
@@ -218,18 +171,25 @@ def _walk(
                 }
 
     # ── Recurse ───────────────────────────────────────────────────────────────
-    for child in _named_children(node):
-        _walk(child, sf, language, scope_name, resolve, edges)
+    for child in node.named_children:
+        _walk(child, source_file, language, scope_name, resolve, edges)
 
 
 # ─── Callee resolution ────────────────────────────────────────────────────────
 
-_NON_DEFINITION_KINDS = {"section", "doc_window"}
 _LINE_WINDOW_RE = re.compile(r"^L\d+-\d+$")
 _PY_FROM_RE = re.compile(r"^\s*from\s+(\.*[\w.]*)\s+import\s", re.MULTILINE)
 _PY_IMPORT_RE = re.compile(r"^\s*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)", re.MULTILINE)
 _PY_METHOD_RE = re.compile(r"^[ \t]+(?:async[ \t]+)?def[ \t]+(\w+)[ \t]*\(", re.MULTILINE)
 _JS_IMPORT_RE = re.compile(r"(?:\bfrom\s*|\bimport\s*|require\()\s*['\"](\.{1,2}/[^'\"]+)['\"]")
+# YAML/JSON/OpenAPI references: $ref: './schemas.yaml#/components/...'
+_REF_RE = re.compile(r"\$ref\s*[:\"]\s*['\"]?([^'\"\s,}]+)")
+# TypeScript/JavaScript imports, including `import type`.
+_IMPORT_FROM_RE = re.compile(r"(?:import\s+(?:type\s+)?[^;\n]*?\sfrom\s*|import\s*)['\"]([^'\"]+)['\"]")
+# Express-style routes: router.get("/users", listUsers)
+_ROUTE_RE = re.compile(
+    r"(?:router|app)\.(get|post|put|patch|delete|use)\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*([A-Za-z_$][\w$]*)"
+)
 
 
 def build_definition_index(chunks: list[Chunk]) -> dict[str, list[str]]:
@@ -247,9 +207,9 @@ def build_definition_index(chunks: list[Chunk]) -> dict[str, list[str]]:
 
     for chunk in chunks:
         base = (chunk.symbol or "").split(":", 1)[0]
-        if not base or base == "<anonymous>" or chunk.kind in _NON_DEFINITION_KINDS:
+        if not base or base == "<anonymous>" or chunk.kind == "section":
             continue
-        if _LINE_WINDOW_RE.match(base) or base.startswith(("file:", "route:", "<module>")):
+        if _LINE_WINDOW_RE.match(base) or base.startswith("<module>"):
             continue
         for name in {base, base.rsplit(".", 1)[-1]}:
             add(name, chunk.file_path)
@@ -306,14 +266,16 @@ def _import_match(file_path: str, hint: str) -> int:
     return 1 if directory.endswith(hint) else 0
 
 
-def _shared_dirs(a: str, b: str) -> int:
-    da, db = a.split("/")[:-1], b.split("/")[:-1]
-    n = 0
-    for x, y in zip(da, db):
-        if x != y:
+def _shared_dirs(path: str, other: str) -> int:
+    """How many folders, from the top, two files have in common."""
+    folders = path.split("/")[:-1]
+    other_folders = other.split("/")[:-1]
+    shared = 0
+    for folder, other_folder in zip(folders, other_folders):
+        if folder != other_folder:
             break
-        n += 1
-    return n
+        shared += 1
+    return shared
 
 
 def make_resolver(definitions: dict[str, list[str]], imports: dict[str, list[str]]):
@@ -359,51 +321,41 @@ def _resolve_reference_path(source_file: SourceFile, raw_path: str, source_paths
     return None
 
 
-def _reference_edges(sf: SourceFile, text: str, source_paths: dict[str, str]) -> list[dict]:
+def _reference_edges(source_file: SourceFile, text: str, source_paths: dict[str, str]) -> list[dict]:
     """Extract non-AST relationships used by YAML/OpenAPI and JS/TS apps."""
     edges: list[dict] = []
-    caller = f"file:{sf.rel_path}"
+    caller = f"file:{source_file.rel_path}"
 
-    # YAML/JSON/OpenAPI references: $ref: './schemas.yaml#/components/...'
-    ref_matches = re.finditer(r"\$ref\s*[:\"]\s*['\"]?([^'\"\s,}]+)", text)
-    for match in ref_matches:
+    for match in _REF_RE.finditer(text):
         raw_ref = match.group(1)
-        target_file = _resolve_reference_path(sf, raw_ref, source_paths)
+        target_file = _resolve_reference_path(source_file, raw_ref, source_paths)
         if target_file:
             edges.append({
-                "caller_file": sf.rel_path, "caller_sym": caller,
+                "caller_file": source_file.rel_path, "caller_sym": caller,
                 "callee_sym": raw_ref, "callee_file": target_file,
                 "line": text.count("\n", 0, match.start()) + 1,
                 "edge_type": "ref",
             })
 
-    # Relative TypeScript/JavaScript imports, including `import type`.
-    import_pattern = re.compile(
-        r"(?:import\s+(?:type\s+)?[^;\n]*?\sfrom\s*|import\s*)['\"]([^'\"]+)['\"]"
-    )
-    for match in import_pattern.finditer(text):
+    for match in _IMPORT_FROM_RE.finditer(text):
         raw_import = match.group(1)
         if not raw_import.startswith("."):
-            continue
-        target_file = _resolve_reference_path(sf, raw_import, source_paths)
+            continue   # a package, not a file of this repo
+        target_file = _resolve_reference_path(source_file, raw_import, source_paths)
         if target_file:
             edges.append({
-                "caller_file": sf.rel_path, "caller_sym": caller,
+                "caller_file": source_file.rel_path, "caller_sym": caller,
                 "callee_sym": raw_import, "callee_file": target_file,
                 "line": text.count("\n", 0, match.start()) + 1,
                 "edge_type": "import",
             })
 
-    # Common Express-style route-to-handler bindings.
-    route_pattern = re.compile(
-        r"(?:router|app)\.(get|post|put|patch|delete|use)\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*([A-Za-z_$][\w$]*)"
-    )
-    for match in route_pattern.finditer(text):
+    for match in _ROUTE_RE.finditer(text):
         edges.append({
-            "caller_file": sf.rel_path,
+            "caller_file": source_file.rel_path,
             "caller_sym": f"route:{match.group(1).upper()} {match.group(2)}",
             "callee_sym": match.group(3),
-            "callee_file": sf.rel_path,
+            "callee_file": source_file.rel_path,
             "line": text.count("\n", 0, match.start()) + 1,
             "edge_type": "route",
         })
@@ -426,37 +378,36 @@ def extract_edges(
     """
     definitions = build_definition_index(chunks)
     source_paths = {}
-    for sf in source_files:
-        source_paths[str(sf.abs_path.resolve())] = sf.rel_path
+    for source_file in source_files:
+        source_paths[str(source_file.abs_path.resolve())] = source_file.rel_path
     all_edges: dict[tuple[str, str, str, str], dict] = {}  # same key as _walk
 
     texts = {}
-    for sf in source_files:
-        texts[sf.rel_path] = read_text(sf.abs_path)
+    for source_file in source_files:
+        texts[source_file.rel_path] = read_text(source_file.abs_path)
     imports = {}
-    for sf in source_files:
-        imports[sf.rel_path] = _import_hints(sf.rel_path, texts[sf.rel_path] or "", sf.language)
+    for source_file in source_files:
+        imports[source_file.rel_path] = _import_hints(source_file.rel_path, texts[source_file.rel_path] or "", source_file.language)
     resolve = make_resolver(definitions, imports)
 
-    for sf in source_files:
-        text = texts[sf.rel_path]
+    for source_file in source_files:
+        text = texts[source_file.rel_path]
         if not text:
             continue
 
-        for edge in _reference_edges(sf, text, source_paths):
+        for edge in _reference_edges(source_file, text, source_paths):
             key = (edge["caller_file"], edge["caller_sym"], edge["callee_sym"], edge["edge_type"])
             all_edges.setdefault(key, edge)
 
-        parser = _get_parser(sf.language)
+        parser = _get_parser(source_file.language)
         if parser is None:
             continue  # language not supported for AST → skip
 
         try:
             tree = parser.parse(text.encode("utf-8"))
-            _walk(_get_root(tree), sf, sf.language, None, resolve, all_edges)
+            _walk(tree.root_node, source_file, source_file.language, None, resolve, all_edges)
         except Exception as exc:
-            logger.debug("Call-graph walk failed for %s: %s", sf.rel_path, exc)
-
+            logger.debug("Call-graph walk failed for %s: %s", source_file.rel_path, exc)
 
     edges = list(all_edges.values())
     logger.info(

@@ -131,7 +131,7 @@ _TOP_CHUNK_CHARS = 4000        # the best-ranked chunks may grow to this size
 _CHOSEN_CHUNK_CHARS = 6000     # ...and chunks retrieval chose on purpose to this size
 _PINNED_SOURCES = {"symbol", "overview"}                 # named in the question
 # Code the hits depend on, code the agent picked, and callers the question asks for.
-_SUPPORTING_SOURCES = {"stitched", "constant", "graph", "agent", "caller"}
+_SUPPORTING_SOURCES = {"stitched", "constant", "agent", "caller"}
 
 
 def _chunk_budgets(
@@ -259,7 +259,9 @@ def _flow_block(flow: list[dict]) -> str:
 _REQUEST_TOKEN_LIMIT = 8_000
 _CHARS_PER_TOKEN = 3.0
 _REQUEST_MARGIN_TOKENS = 300
-_HISTORY_TURN_CHARS = 1_500   # earlier answers are context, not evidence
+# Earlier answers are context, not evidence. get_history already cuts them at 600, so in
+# the app this never cuts; test_rag_request_budget sends longer ones.
+_HISTORY_TURN_CHARS = 1_500
 _REPO_MAP_CHARS = 4_000
 
 

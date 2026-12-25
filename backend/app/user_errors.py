@@ -24,8 +24,9 @@ def _is_timeout(exc: BaseException) -> bool:
     )
 
 
-def _is_rate_limit(exc: BaseException) -> bool:
-    return _status(exc) == 429 or "429" in str(exc) or type(exc).__name__ == "PoolExhaustedError"
+def is_rate_limit(exc: BaseException) -> bool:
+    """True for a 429 of an API and for groq_client.PoolExhaustedError, which has the same status code."""
+    return _status(exc) == 429 or "429" in str(exc)
 
 
 def _is_too_large(exc: BaseException) -> bool:
@@ -40,11 +41,9 @@ def friendly_error(exc: BaseException) -> str:
     """A complete sentence to show the user."""
     if isinstance(exc, UserFacingError):
         return str(exc)
-    if type(exc).__name__ == "RepoNotReadyError":
-        return str(exc)
     if _is_too_large(exc):
         return "The request was too large for the AI service. Try a narrower question."
-    if _is_rate_limit(exc):
+    if is_rate_limit(exc):
         return "The AI service is rate-limited right now. Please try again in a minute."
     if _is_timeout(exc):
         return "A service took too long to respond. Please try again in a minute."

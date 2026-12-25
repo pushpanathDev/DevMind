@@ -12,7 +12,7 @@ from ..config import get_settings
 from ..db import Repo, SessionLocal
 from ..domain import RetrievedChunk
 from ..llm import groq_client
-from ..llm.groq_client import _is_rate_limit_error, _retry_after_seconds
+from ..llm.groq_client import _retry_after_seconds
 from ..llm.context import context_sources
 from ..retrieval import embedder, hybrid, query_rewriter
 from ..retrieval.flow import expand_flow_start
@@ -32,7 +32,7 @@ from . import symbol_lookup
 from ..llm.citations import (
     fit_citations, fix_citations, flag_unknown_files, remove_br, widen_part_citations,
 )
-from ..user_errors import friendly_error
+from ..user_errors import UserFacingError, friendly_error, is_rate_limit
 
 logger = logging.getLogger("devmind.query")
 
@@ -49,10 +49,9 @@ def _prioritize_chunk_types(
 ) -> list[RetrievedChunk]:
     """Prefer implementation evidence without discarding useful fallback context.
 
-    Chunks of symbols named in the question ("symbol") come first, then
-    call-graph expansion ("graph"). With demote_peripheral, SDK/client/CLI/
-    integration code ranks after the main package within the same chunk type.
-    For overview questions, docs rank with code.
+    Chunks of symbols named in the question ("symbol") come first. With
+    demote_peripheral, SDK/client/CLI/integration code ranks after the main
+    package within the same chunk type. For overview questions, docs rank with code.
     """
     # Supporting chunks (callees from other files, constants) are always kept, last.
     stitched = []
@@ -62,10 +61,6 @@ def _prioritize_chunk_types(
             stitched.append(chunk)
         if {"overview", "symbol"} & set(chunk.sources):
             pinned.append(chunk)
-    mandatory = list(pinned)
-    for chunk in chunks:
-        if "graph" in chunk.sources and "stitched" not in chunk.sources and chunk not in pinned:
-            mandatory.append(chunk)
     priorities = _CHUNK_TYPE_PRIORITY.copy()
     if backend_intent:
         priorities.update({"frontend": 6, "test": 7, "documentation": 8, "generated": 9})
@@ -73,7 +68,7 @@ def _prioritize_chunk_types(
         priorities.update({"documentation": 0, "generated": 0})
     rest = []
     for chunk in chunks:
-        if chunk not in mandatory and chunk not in stitched:
+        if chunk not in pinned and chunk not in stitched:
             rest.append(chunk)
     ranked = sorted(
         rest,
@@ -84,7 +79,7 @@ def _prioritize_chunk_types(
         ),
     )
     if max_chunks_per_file is None:
-        primary = mandatory + ranked[: max(0, final_k - len(mandatory))]
+        primary = pinned + ranked[: max(0, final_k - len(pinned))]
         return primary + stitched
 
     selected: list[RetrievedChunk] = []
@@ -96,7 +91,7 @@ def _prioritize_chunk_types(
             selected.append(chunk)
             per_file[path] = per_file.get(path, 0) + 1
 
-    for chunk in mandatory:
+    for chunk in pinned:
         add(chunk)
     for chunk in ranked:
         if len(selected) >= final_k:
@@ -111,7 +106,7 @@ def _has_code_chunks(chunks: list[RetrievedChunk]) -> bool:
     return any(chunk.chunk_type == "code" for chunk in chunks)
 
 
-class RepoNotReadyError(RuntimeError):
+class RepoNotReadyError(UserFacingError):
     pass
 
 
@@ -206,24 +201,8 @@ def _per_part_retrieve(repo_id: str, question: str, parts: list[str], final_k: i
                 out.append(hits[rank])
     if not out:   # every part search failed: search the question whole
         return hybrid.retrieve(repo_id, question, final_k=final_k, timings=timings)
-    return _rerank_pool(question, out, timings)
-
-
-def _rerank_pool(question: str, pool: list[RetrievedChunk], timings: dict) -> list[RetrievedChunk]:
-    """Rerank a fused pool against the user's own question, once. Keeps the order if it fails."""
-    t = time.perf_counter()
-    try:
-        scores = hybrid._rerank_scores(question, pool)
-    except Exception as exc:  # noqa: BLE001 — reranking is optional
-        logger.warning("Reranking fused results failed; keeping RRF order: %s", exc)
-        scores = None
-    timings["rerank"] = timings.get("rerank", 0.0) + time.perf_counter() - t
-    if scores is not None:
-        for c, s in zip(pool, scores):
-            c.reranker_score = float(s)
-            c.score = float(s)
-        pool.sort(key=lambda c: c.score, reverse=True)
-    return pool
+    hybrid.apply_rerank(question, out, timings)
+    return out
 
 
 def _multi_query_retrieve(repo_id: str, queries: list[str], final_k: int,
@@ -266,11 +245,12 @@ def _multi_query_retrieve(repo_id: str, queries: list[str], final_k: int,
             raise last_exc  # every sub-query failed: surface why, don't answer from nothing
         return []
 
-    fused = hybrid._rrf_fuse(all_ranked, rrf_k=60)
+    fused = hybrid._rrf_fuse(all_ranked, get_settings().rrf_k)
     # Fusion leaves RRF scores, so chunks from the generic sub-queries can
     # outrank the answer. Rerank the pool against the user's own question.
-    pool = _rerank_pool(queries[0], fused[: get_settings().rerank_top_n], timings)
-    return pool[:final_k]
+    candidates = fused[: get_settings().rerank_top_n]
+    hybrid.apply_rerank(queries[0], candidates, timings)
+    return candidates[:final_k]
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
@@ -292,11 +272,12 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
     code = main_code(repo_id) if overview else []
     # With enough main code there is no room for search hits. A small repo has less: it is searched too.
     code_is_enough = len(code) == OVERVIEW_CODE_PARTS
-    t = time.perf_counter()
-    parts = query_rewriter.decompose(question) if (
-        not overview and len(question.split()) > _DECOMPOSE_MIN_WORDS
-    ) else []
-    timings["decompose"] = time.perf_counter() - t
+    started = time.perf_counter()
+    parts = []
+    if not overview and len(question.split()) > _DECOMPOSE_MIN_WORDS:
+        parts = query_rewriter.decompose(question)
+    timings["decompose"] = time.perf_counter() - started
+    wide_k = int(k * 1.5)   # for long and deep questions
     if code_is_enough:
         chunks = []
     elif overview:
@@ -305,16 +286,14 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
             repo_id, _expand_queries(question), final_k=k, timings=timings,
         )
     elif parts:
-        chunks = _per_part_retrieve(repo_id, question, parts, final_k=max(k, int(k * 1.5)),
-                                    timings=timings)
+        chunks = _per_part_retrieve(repo_id, question, parts, final_k=wide_k, timings=timings)
     elif is_deep_question(question):
         logger.debug("Deep question — wider net")
-        chunks = hybrid.retrieve(repo_id, question, final_k=max(k, int(k * 1.5)),
-                                 timings=timings)
+        chunks = hybrid.retrieve(repo_id, question, final_k=wide_k, timings=timings)
     else:
         chunks = hybrid.retrieve(repo_id, question, final_k=k, timings=timings)
 
-    t = time.perf_counter()
+    started = time.perf_counter()
     chunks = pin_named_symbols(repo_id, question, chunks)
     if overview:
         chunks = pin_overview(repo_id, chunks, code)
@@ -323,7 +302,7 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
         chunks = add_used_constants(repo_id, chunks)
     if flow_intent:
         chunks = expand_flow_start(repo_id, question, chunks)
-    timings["expand"] = time.perf_counter() - t
+    timings["expand"] = time.perf_counter() - started
 
     # Type preference goes last: the steps above add and reorder candidates.
     chunks = _prioritize_chunk_types(
@@ -333,13 +312,9 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
         overview=overview,
     )
     for rank, chunk in enumerate(chunks, start=1):
-        methods = ",".join(
-            "semantic" if source == "dense" else "graph" if source == "graph" else source
-            for source in chunk.sources
-        ) or "unknown"
         logger.info(
             "Retrieval diagnostic | repo=%s | rank=%d | file=%s | type=%s | score=%.4f | method=%s",
-            repo_id, rank, chunk.file_path, chunk.chunk_type, chunk.score, methods,
+            repo_id, rank, chunk.file_path, chunk.chunk_type, chunk.score, ",".join(chunk.sources),
         )
     return chunks
 
@@ -638,7 +613,7 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
                 yield {"type": "token", "text": token}
             break
         except Exception as exc:
-            if _is_rate_limit_error(exc):
+            if is_rate_limit(exc):
                 retry_secs = _retry_after_seconds(exc) or 60.0
                 logger.warning("Groq rate limit hit | retry_after=%.1fs | repo=%s", retry_secs, repo_id)
                 yield {"type": "rate_limit", "retry_after": retry_secs,

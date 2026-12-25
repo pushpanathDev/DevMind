@@ -51,7 +51,10 @@ def _is_specific_question(question: str) -> bool:
 
 def _signal_re(signals) -> re.Pattern:
     """Whole-word match: "use of" must not match "because of", "chain" not "LangChain"."""
-    return re.compile(r"\b(?:" + "|".join(re.escape(s) for s in sorted(signals, key=len, reverse=True)) + r")\b")
+    escaped = []
+    for signal in signals:
+        escaped.append(re.escape(signal))
+    return re.compile(r"\b(?:" + "|".join(escaped) + r")\b")
 
 
 _OVERVIEW_RE = _signal_re(_OVERVIEW_SIGNALS)
@@ -76,9 +79,11 @@ _WHOLE_REPO_WORDS = {
 
 def _repo_name_re(repo_name: str) -> re.Pattern:
     """The repo name as a whole word; "-", "_" and spaces are interchangeable."""
-    parts = re.split(r"[-_\s]+", repo_name.split("/")[-1].strip())
-    body = r"[-_\s]*".join(re.escape(p) for p in parts if p)
-    return re.compile(r"(?<![a-z0-9])" + body + r"(?![a-z0-9])", re.IGNORECASE)
+    words = []
+    for word in re.split(r"[-_\s]+", repo_name.split("/")[-1].strip()):
+        if word:
+            words.append(re.escape(word))
+    return re.compile(r"(?<![a-z0-9])" + r"[-_\s]*".join(words) + r"(?![a-z0-9])", re.IGNORECASE)
 
 
 def is_overview_question(question: str, repo_name: str | None = None) -> bool:
@@ -87,10 +92,10 @@ def is_overview_question(question: str, repo_name: str | None = None) -> bool:
         rest, count = _repo_name_re(repo_name).subn(" ", question)
         if count > 0:
             words = []
-            for w in re.split(r"[^a-z]+", rest.lower()):
-                if w:
-                    words.append(w)
-            if all(w in _WHOLE_REPO_WORDS for w in words):
+            for word in re.split(r"[^a-z]+", rest.lower()):
+                if word:
+                    words.append(word)
+            if set(words) <= _WHOLE_REPO_WORDS:   # no other word is left
                 return True
             question = rest
     q = question.lower()

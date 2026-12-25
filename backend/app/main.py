@@ -89,7 +89,7 @@ def _cleanup_stale_indexing() -> None:
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
-    """Put a short random id on every request and response, for matching log lines."""
+    """Put a short random id on every request and response (header X-Request-ID)."""
 
     async def dispatch(self, request: Request, call_next):
         request_id = uuid.uuid4().hex[:8]
@@ -102,7 +102,6 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    settings.ensure_dirs()
     init_db()
     _cleanup_stale_indexing()
 

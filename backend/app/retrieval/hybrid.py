@@ -1,4 +1,10 @@
-"""Hybrid retrieval: dense + BM25 fused with RRF, then API rerank."""
+"""Search by meaning (dense) and by words (BM25), join both lists, then rerank them.
+
+The two lists have scores that cannot be compared, so they are joined by rank.
+This is Reciprocal Rank Fusion (RRF): a chunk gets 1 / (rrf_k + rank) from each
+list it is in, so a chunk near the top of both lists comes first. With a bigger
+rrf_k the first ranks count less.
+"""
 
 from __future__ import annotations
 
@@ -26,36 +32,31 @@ def _rerank_scores(question: str, candidates: list[RetrievedChunk]) -> list[floa
     # Path and symbol name tell the reranker which function a window of code
     # belongs to; collapsed docstrings leave room for the body in its 512 tokens.
     texts: list[str] = []
-    for c in candidates:
-        texts.append(f"{c.file_path} {c.symbol}\n{compact(c.code)}")
+    for chunk in candidates:
+        texts.append(f"{chunk.file_path} {chunk.symbol}\n{compact(chunk.code)}")
     return reranker_api.score(question, texts)
 
 
-def _rrf_fuse(
-    ranked_lists: list[list[RetrievedChunk]], rrf_k: int = 60
-) -> list[RetrievedChunk]:
-    """Reciprocal Rank Fusion across multiple ranked lists, keyed by chunk id."""
+def _rrf_fuse(ranked_lists: list[list[RetrievedChunk]], rrf_k: int) -> list[RetrievedChunk]:
+    """Join ranked lists into one, best RRF score first. A chunk in several lists appears once."""
     fused: dict[str, RetrievedChunk] = {}
     scores: dict[str, float] = {}
 
     for ranked in ranked_lists:
-        for rank, item in enumerate(ranked):
-            scores[item.id] = scores.get(item.id, 0.0) + 1.0 / (rrf_k + rank + 1)
-            if item.id not in fused:
-                fused[item.id] = item
+        for rank, chunk in enumerate(ranked, start=1):
+            scores[chunk.id] = scores.get(chunk.id, 0.0) + 1.0 / (rrf_k + rank)
+            if chunk.id not in fused:
+                fused[chunk.id] = chunk
             else:
-                existing = fused[item.id]
-                for src in item.sources:
-                    if src not in existing.sources:
-                        existing.sources.append(src)
-                if not existing.code and item.code:
-                    existing.code = item.code
+                existing = fused[chunk.id]
+                for source in chunk.sources:
+                    if source not in existing.sources:
+                        existing.sources.append(source)
 
-    for cid, item in fused.items():
-        item.rrf_score = scores[cid]
-        item.score = scores[cid]
+    for chunk_id, chunk in fused.items():
+        chunk.score = scores[chunk_id]
 
-    return sorted(fused.values(), key=lambda c: c.score, reverse=True)
+    return sorted(fused.values(), key=lambda chunk: chunk.score, reverse=True)
 
 
 def _add_time(timings: dict, stage: str, started: float) -> None:
@@ -103,14 +104,14 @@ def _fill_with_tests(
     _add_time(timings, "bm25", started)
 
     seen: set[str] = set()
-    for c in fused:
-        seen.add(c.id)
-    for c in _rrf_fuse([dense_hits, sparse_hits], settings.rrf_k):
-        if c.id not in seen:
-            fused.append(c)
+    for chunk in fused:
+        seen.add(chunk.id)
+    for chunk in _rrf_fuse([dense_hits, sparse_hits], settings.rrf_k):
+        if chunk.id not in seen:
+            fused.append(chunk)
 
 
-def _apply_rerank(question: str, candidates: list[RetrievedChunk], timings: dict) -> None:
+def apply_rerank(question: str, candidates: list[RetrievedChunk], timings: dict) -> None:
     """Score and sort the candidates with the reranker; if it fails they keep the RRF order."""
     scores = None
     started = time.perf_counter()
@@ -121,10 +122,10 @@ def _apply_rerank(question: str, candidates: list[RetrievedChunk], timings: dict
     _add_time(timings, "rerank", started)
     if scores is None:
         return
-    for c, score in zip(candidates, scores):
-        c.reranker_score = float(score)
-        c.score = float(score)
-    candidates.sort(key=lambda c: c.score, reverse=True)
+    for chunk, score in zip(candidates, scores):
+        chunk.reranker_score = float(score)
+        chunk.score = float(score)
+    candidates.sort(key=lambda chunk: chunk.score, reverse=True)
 
 
 def retrieve(
@@ -154,14 +155,14 @@ def retrieve(
 
     candidates = fused[: settings.rerank_top_n]
     if rerank:
-        _apply_rerank(question, candidates, timings)
+        apply_rerank(question, candidates, timings)
 
     # Stable re-sort: fill-in test chunks, then SDK/client/integration code,
     # rank after the main package unless the question asks for them.
     demote_peripheral = not mentions_peripheral(question)
-    candidates.sort(key=lambda c: (
-        exclude_tests and c.chunk_type == "test",
-        demote_peripheral and is_peripheral(c.file_path),
+    candidates.sort(key=lambda chunk: (
+        exclude_tests and chunk.chunk_type == "test",
+        demote_peripheral and is_peripheral(chunk.file_path),
     ))
     return candidates[:final_k]
 

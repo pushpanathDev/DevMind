@@ -23,18 +23,21 @@ Last question: {question}
 
 Rewritten question:"""
 _STANDALONE_TIMEOUT_S = 15
-_HISTORY_ANSWER_CHARS = 600
 
 
 def standalone_question(question: str, history: list[dict] | None) -> str:
     """The question rewritten to stand alone, for searching. Never raises."""
     if not history:
         return question
-    previous = next((t["content"] for t in reversed(history) if t.get("role") == "user"), "")
+    previous = ""   # the last question of the user
+    for turn in reversed(history):
+        if turn.get("role") == "user":
+            previous = turn["content"]
+            break
     fallback = f"{previous} {question}".strip()
     lines = []
-    for t in history[-4:]:
-        lines.append(f"{t['role']}: {t['content'][:_HISTORY_ANSWER_CHARS]}")
+    for turn in history[-4:]:
+        lines.append(f"{turn['role']}: {turn['content']}")
     try:
         from ..llm.groq_client import helper_chat
 
@@ -72,7 +75,8 @@ Question: {question}
 
 Reply with JSON only: {{"queries": ["...", "..."]}}"""
 _DECOMPOSE_TIMEOUT_S = 15
-_DECOMPOSE_MIN, _DECOMPOSE_MAX = 3, 6
+_DECOMPOSE_MIN = 3
+_DECOMPOSE_MAX = 6
 
 
 def decompose(question: str) -> list[str]:
@@ -90,14 +94,16 @@ def decompose(question: str) -> list[str]:
             temperature=0.0,
             timeout=_DECOMPOSE_TIMEOUT_S,
         )
-        start, end = text.find("{"), text.rfind("}")
-        queries = json.loads(text[start:end + 1]).get("queries", []) if start >= 0 else []
-        cleaned = []
-        for q in queries:
-            if isinstance(q, str) and 2 <= len(q.strip()) <= 200:
-                cleaned.append(q.strip())
-        queries = cleaned
-        queries = list(dict.fromkeys(queries))[:_DECOMPOSE_MAX]
+        start = text.find("{")
+        end = text.rfind("}")
+        if start < 0:
+            return []
+        reply = json.loads(text[start:end + 1])
+        queries = []
+        for query in reply.get("queries", []):
+            if isinstance(query, str) and 2 <= len(query.strip()) <= 200 and query.strip() not in queries:
+                queries.append(query.strip())
+        queries = queries[:_DECOMPOSE_MAX]
         if len(queries) >= 2:
             logger.info("Question split into %d searches: %s", len(queries), queries)
             return queries

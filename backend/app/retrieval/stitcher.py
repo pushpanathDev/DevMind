@@ -1,32 +1,8 @@
-"""P2.2 — Multi-file context stitching.
+"""Add the code that the found chunks call in other files.
 
-Problem
-───────
-A retrieved chunk often contains a function *call* to code in another file.
-The LLM sees the caller but not the callee — so it can describe what is called
-but not *how* it works.  This is especially common for:
-
-  - Algorithm entry points that delegate to helpers in utility modules
-  - ORM model methods called from views
-  - Service layer functions called from API handlers
-
-Solution
-────────
-After the primary retrieval round, we inspect the call graph for every
-retrieved symbol.  If a callee lives in a *different file*, we fetch its
-chunk from the repo's chunk records in Postgres and add it to the context — provided we still have
-room in the LLM context window and haven't already retrieved it.
-
-This is intentionally conservative:
-  - Maximum `max_stitched` extra chunks added (default 3)
-  - Only direct callees (depth-1) — no recursive expansion
-  - Only if the callee's file is different from the caller's file
-  - Only if the callee's chunk is not already in the retrieved set
-  - The stitched chunks are labelled `sources=["stitched"]` for provenance
-
-Result: when the user asks "how does checkoutCart work?", the answer includes
-both the `checkoutCart` view function *and* the `calculate_total()` model
-method it calls — even if the latter was not in the top-10 retrieval results.
+A chunk often calls a function in another file. Add that function's chunk, at
+most 3, only direct calls, only from files that are not in the result yet. The
+added chunks have the source "stitched".
 """
 
 from __future__ import annotations
@@ -40,7 +16,7 @@ from ..domain import RetrievedChunk
 
 logger = logging.getLogger("devmind.retrieval.stitcher")
 
-_MAX_STITCHED = 3   # cap on extra chunks added per query
+_MAX_STITCHED = 3   # at most this many extra chunks per question
 
 
 def stitch_context(
@@ -58,9 +34,9 @@ def stitch_context(
 
     already_retrieved_ids: set[str] = set()
     already_retrieved_files: set[str] = set()
-    for c in chunks:
-        already_retrieved_ids.add(c.id)
-        already_retrieved_files.add(c.file_path)
+    for chunk in chunks:
+        already_retrieved_ids.add(chunk.id)
+        already_retrieved_files.add(chunk.file_path)
 
     callee_symbols = _collect_cross_file_callees(chunks, repo_id)
     if not callee_symbols:
@@ -70,7 +46,7 @@ def stitch_context(
     stitched_score = min_primary_score - max(abs(min_primary_score) * 0.5, 1e-6)
 
     stitched: list[RetrievedChunk] = []
-    for callee_sym, callee_file, edge_type in callee_symbols:
+    for callee_sym, callee_file in callee_symbols:
         if len(stitched) >= max_stitched:
             break
         if callee_file in already_retrieved_files:
@@ -82,14 +58,10 @@ def stitch_context(
             # rank them below every directly retrieved chunk.
             chunk.sources = ["stitched"]
             chunk.score = stitched_score
-            chunk.rrf_score = None
-            chunk.reranker_score = None
             stitched.append(chunk)
             already_retrieved_ids.add(chunk.id)
             already_retrieved_files.add(callee_file)
-            logger.debug(
-                "Stitched %s target %s from %s into context", edge_type, callee_sym, callee_file
-            )
+            logger.debug("Stitched %s from %s into context", callee_sym, callee_file)
 
     if stitched:
         logger.info(
@@ -103,11 +75,8 @@ def stitch_context(
 def _collect_cross_file_callees(
     chunks: list[RetrievedChunk],
     repo_id: str,
-) -> list[tuple[str, str, str]]:
-    """Return [(callee_sym, callee_file, edge_type)] for cross-file targets.
-
-    Queries the call_edges table for every symbol in the retrieved set.
-    """
+) -> list[tuple[str, str]]:
+    """(callee_sym, callee_file) of the calls the chunks make into other files, best-ranked chunk first."""
     from ..db import CallEdge, SessionLocal
 
     # Call edges store bare scope names ("compile") while chunks are named
@@ -120,19 +89,17 @@ def _collect_cross_file_callees(
     # other function in it fill the slots (eval r15: coerce_timeout_policy).
     rank_by_caller: dict[tuple[str, str], int] = {}
     rank_by_file: dict[str, int] = {}
-    for rank, c in enumerate(chunks):
-        rank_by_file.setdefault(c.file_path, rank)
-        if c.symbol:
-            rank_by_caller.setdefault((c.file_path, c.symbol.split(":", 1)[0]), rank)
-            rank_by_caller.setdefault((c.file_path, _bare(c.symbol)), rank)
+    for rank, chunk in enumerate(chunks):
+        rank_by_file.setdefault(chunk.file_path, rank)
+        if chunk.symbol:
+            rank_by_caller.setdefault((chunk.file_path, chunk.symbol.split(":", 1)[0]), rank)
+            rank_by_caller.setdefault((chunk.file_path, _bare(chunk.symbol)), rank)
     caller_syms: list[str] = []
-    for _, sym in rank_by_caller:
-        if sym not in caller_syms:
-            caller_syms.append(sym)
+    for _, symbol in rank_by_caller:
+        if symbol not in caller_syms:
+            caller_syms.append(symbol)
     caller_files = list(rank_by_file)
-    if not caller_syms and not caller_files:
-        return []
-    results: list[tuple[str, str, str]] = []
+    results: list[tuple[str, str]] = []
 
     try:
         with SessionLocal() as session:
@@ -148,20 +115,23 @@ def _collect_cross_file_callees(
                 )
                 .all()
             )
-        ranked: list[tuple[tuple[int, int], CallEdge]] = []
+        from_functions: list[tuple[int, CallEdge]] = []   # (rank of the calling chunk, edge)
+        from_files: list[tuple[int, CallEdge]] = []       # YAML $ref and JS imports: no function calls them
         for edge in edges:
-            if not edge.callee_file or edge.callee_file == edge.caller_file:
+            if edge.callee_file == edge.caller_file:
                 continue
             rank = rank_by_caller.get((edge.caller_file, edge.caller_sym))
             if rank is not None:
-                ranked.append(((0, rank), edge))
-            elif (edge.caller_sym or "").startswith("file:") and edge.caller_file in rank_by_file:
-                # File-level references (YAML $ref, JS imports) have no function caller.
-                ranked.append(((1, rank_by_file[edge.caller_file]), edge))
+                from_functions.append((rank, edge))
+            elif edge.caller_sym.startswith("file:") and edge.caller_file in rank_by_file:
+                from_files.append((rank_by_file[edge.caller_file], edge))
+        from_functions.sort(key=lambda pair: pair[0])
+        from_files.sort(key=lambda pair: pair[0])
+
         seen: set[str] = set()
-        for _, edge in sorted(ranked, key=lambda t: t[0]):
+        for _, edge in from_functions + from_files:
             if edge.callee_sym not in seen:
-                results.append((edge.callee_sym, edge.callee_file, edge.edge_type))
+                results.append((edge.callee_sym, edge.callee_file))
                 seen.add(edge.callee_sym)
     except Exception as exc:
         logger.warning("Call graph lookup for stitching failed for repo %s: %s", repo_id, exc)
@@ -183,30 +153,36 @@ def _fetch_callee_chunk(
 
     try:
         in_file: list[dict] = []
-        for r in _load_records(repo_id):
-            if r.get("file_path") == file_path and r.get("start_line", 0) > 0:
-                in_file.append(r)
+        for record in _load_records(repo_id):
+            if record.get("file_path") == file_path and record.get("start_line", 0) > 0:
+                in_file.append(record)
         bare = symbol.rsplit(".", 1)[-1]
 
-        def base(r: dict) -> str:
-            return (r.get("symbol") or "").split(":", 1)[0]
+        def base(record: dict) -> str:
+            return (record.get("symbol") or "").split(":", 1)[0]
+
+        def order(record: dict) -> tuple[bool, int]:
+            """By line, but @overload stubs last: they stand before the real definition (Pregel.stream)."""
+            is_stub = (record.get("code") or "").lstrip().startswith("@overload")
+            return is_stub, record["start_line"]
+
+        def length(record: dict) -> int:
+            return record["end_line"] - record["start_line"]
 
         named: list[dict] = []
-        for r in in_file:
-            name = base(r)
+        for record in in_file:
+            name = base(record)
             if name == symbol or name == bare or name.endswith("." + bare):
-                named.append(r)
+                named.append(record)
         if named:
-            # The real definition, not an @overload stub before it (Pregel.stream).
-            return RetrievedChunk.from_record(min(named, key=lambda r: (
-                (r.get("code") or "").lstrip().startswith("@overload"), r["start_line"])))
+            return RetrievedChunk.from_record(min(named, key=order))
         definition = re.compile(rf"\b(?:def|class|function)\s+{re.escape(bare)}\b")
         defining: list[dict] = []
-        for r in in_file:
-            if definition.search(r.get("code") or ""):
-                defining.append(r)
+        for record in in_file:
+            if definition.search(record.get("code") or ""):
+                defining.append(record)
         if defining:
-            return RetrievedChunk.from_record(min(defining, key=lambda r: r["end_line"] - r["start_line"]))
+            return RetrievedChunk.from_record(min(defining, key=length))
     except Exception as exc:
         logger.warning("Callee chunk fetch failed for %s in repo %s: %s", symbol, repo_id, exc)
 

@@ -78,15 +78,11 @@ def get_github_user(token: str) -> dict:
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(status_code=502, detail="Unable to load the GitHub profile") from exc
 
-    primary_email = next(
-        (
-            item.get("email")
-            for item in emails
-            if item.get("primary") and item.get("verified") and item.get("email")
-        ),
-        None,
-    )
-    email = primary_email or github_user.get("email")
+    email = github_user.get("email")   # the public one, unless the loop finds the primary one
+    for item in emails:
+        if item.get("primary") and item.get("verified") and item.get("email"):
+            email = item["email"]
+            break
     if not email:
         raise HTTPException(
             status_code=400,

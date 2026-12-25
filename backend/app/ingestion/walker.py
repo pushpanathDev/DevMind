@@ -115,14 +115,11 @@ SKIP_DIRS = {
 _VENDOR_PATH_SEGMENTS = {
     # Django admin built-ins (django.contrib.admin ships these)
     ("static", "admin"),
-    ("staticfiles", "admin"),
     # Explicitly vendored sub-dirs inside any static root
     ("static", "vendor"),
     ("static", "vendors"),
     ("static", "lib"),
     ("static", "libs"),
-    ("static", "bower_components"),
-    ("static", "node_modules"),
     ("assets", "vendor"),
     ("assets", "vendors"),
     ("public", "vendor"),
@@ -151,8 +148,18 @@ _VENDOR_STEMS = {
     "core",         # django admin core.js (DOM helpers — not your code)
 }
 
+# Folders named after a third-party library.
+_KNOWN_LIBRARY_DIRS = {
+    "font-awesome", "fontawesome", "bootstrap", "jquery",
+    "materialize", "semantic-ui", "animate.css", "xregexp",
+    "leaflet", "chart.js", "select2", "tinymce",
+    "ckeditor", "summernote", "datatables", "codemirror",
+    "ace", "prism", "highlight.js", "moment", "lodash",
+    "axios", "vue", "react", "angular",
+}
 
-def _is_vendor_file(path: Path, repo_dir: Path | None = None) -> bool:
+
+def _is_vendor_file(path: Path, repo_dir: Path) -> bool:
     """Return True if the file looks like a vendored / auto-generated library."""
     name_lower = path.name.lower()
     stem_lower = path.stem.lower()
@@ -167,46 +174,30 @@ def _is_vendor_file(path: Path, repo_dir: Path | None = None) -> bool:
     if clean_stem in _VENDOR_STEMS:
         return True
 
-    if repo_dir is None:
-        return False
+    folders = []
+    for folder in path.relative_to(repo_dir).parts[:-1]:
+        folders.append(folder.lower())
 
-    try:
-        rel_parts_raw = path.relative_to(repo_dir).parts[:-1]   # ancestor dirs only
-    except ValueError:
-        return False
-
-    rel_parts = []
-    for p in rel_parts_raw:
-        rel_parts.append(p.lower())
-
-    # 3. Any ancestor dir is in SKIP_DIRS
-    for part in rel_parts:
-        if part in SKIP_DIRS:
+    # 3. Any folder above the file is in SKIP_DIRS
+    for folder in folders:
+        if folder in SKIP_DIRS:
             return True
 
-    # 4. Consecutive path segment pairs that indicate framework/vendor ownership
-    for i in range(len(rel_parts) - 1):
-        pair = (rel_parts[i], rel_parts[i + 1])
+    # 4. Two folders in a row that mean the files belong to a framework or library
+    for i in range(len(folders) - 1):
+        pair = (folders[i], folders[i + 1])
         if pair in _VENDOR_PATH_SEGMENTS:
             return True
 
-    # 5. Single ancestor dirs that name a specific third-party library
-    _KNOWN_LIBRARY_DIRS = {
-        "font-awesome", "fontawesome", "bootstrap", "jquery",
-        "materialize", "semantic-ui", "animate.css", "xregexp",
-        "leaflet", "chart.js", "select2", "tinymce",
-        "ckeditor", "summernote", "datatables", "codemirror",
-        "ace", "prism", "highlight.js", "moment", "lodash",
-        "axios", "vue", "react", "angular",
-    }
-    for part in rel_parts:
-        if part in _KNOWN_LIBRARY_DIRS:
+    # 5. A folder named after a library
+    for folder in folders:
+        if folder in _KNOWN_LIBRARY_DIRS:
             return True
 
     return False
 
 
-# Sub-directories explicitly worth descending for documentation.
+# Every folder is walked; doc files are kept only inside these folders and in the repo root.
 DOC_DIRS = {"docs", "doc", "documentation", "wiki", "guides", "examples"}
 
 
@@ -260,20 +251,20 @@ def discover_source_files(repo_dir: Path) -> list[SourceFile]:
     for path in _iter_files(repo_dir):
         if len(results) >= settings.max_files:
             break
-        suf = path.suffix.lower()
+        extension = path.suffix.lower()
 
         # Source code
-        if lang := EXT_LANGUAGE.get(suf):
+        if lang := EXT_LANGUAGE.get(extension):
             _add(path, lang)
             continue
 
         # Template / markup files (HTML, CSS, YAML, SQL, etc.)
-        if lang := TEMPLATE_EXT_LANGUAGE.get(suf):
+        if lang := TEMPLATE_EXT_LANGUAGE.get(extension):
             _add(path, lang)
             continue
 
         # Doc files — include if in a docs/ sub-dir OR at root
-        if lang := DOC_EXT_LANGUAGE.get(suf):
+        if lang := DOC_EXT_LANGUAGE.get(extension):
             parts = set(path.relative_to(repo_dir).parts[:-1])
             in_doc_dir = bool(parts & DOC_DIRS)
             at_root = len(path.relative_to(repo_dir).parts) == 1

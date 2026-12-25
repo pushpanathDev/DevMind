@@ -1,9 +1,8 @@
-"""Lightweight in-process ingestion progress bus.
+"""A queue of progress events per repo that is being indexed.
 
-During a run_ingestion() call the pipeline emits step events into a per-repo
-queue.Queue (thread-safe, no event loop needed). The SSE stream endpoint drains
-that queue and forwards events to the browser so the UI can advance the
-pipeline step animation in real time.
+run_ingestion() runs in a thread and puts its step events into the queue
+(queue.Queue is safe between threads). The stream endpoint empties the queue
+and sends the events to the browser, which shows the steps as they happen.
 
 Steps (in order):
   clone  → parse  → chunk  → embed  → index
@@ -11,11 +10,9 @@ Steps (in order):
 Each event is a plain dict:
   {"step": "clone", "state": "start" | "done" | "error", "msg": "..."}
 
-An event may also carry "sample": real data from the repo for the animations
-(see ingestion/samples.py). The other fields stay the same.
+An event may also carry "sample": real data from the repo for the animations.
 
-The queue is created on first use and cleaned up when the repo reaches a
-terminal state (ready | failed).
+The queue is created on first use and removed when the repo is ready or failed.
 """
 
 from __future__ import annotations
@@ -35,7 +32,7 @@ def emit(repo_id: str, step: str, state: str, msg: str = "", sample: dict | None
 
 
 def drain(repo_id: str) -> list[dict]:
-    """Return all events currently queued for repo_id (used by the SSE endpoint)."""
+    """Take all events out of the queue of repo_id (used by the stream endpoint)."""
     q = _queues.get(repo_id)
     if q is None:
         return []
@@ -49,5 +46,5 @@ def drain(repo_id: str) -> list[dict]:
 
 
 def cleanup(repo_id: str) -> None:
-    """Remove the queue once the repo reaches a terminal state."""
+    """Remove the queue once the repo is ready or failed."""
     _queues.pop(repo_id, None)

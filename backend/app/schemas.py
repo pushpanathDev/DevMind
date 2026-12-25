@@ -86,9 +86,6 @@ class ConversationOut(BaseModel):
     created_at:    datetime
     updated_at:    datetime
 
-    class Config:
-        from_attributes = True
-
 
 class ConvMessageOut(BaseModel):
     id:              str
@@ -102,9 +99,6 @@ class ConvMessageOut(BaseModel):
     step_count:      int = 0
     interrupted:     bool = False
     created_at:      datetime
-
-    class Config:
-        from_attributes = True
 
 
 class ConversationWithMessages(ConversationOut):

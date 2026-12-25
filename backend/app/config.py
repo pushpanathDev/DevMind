@@ -1,8 +1,8 @@
 """Central configuration for DevMind.
 
-All tunables (model names, retrieval k-values, resource limits, the clone URL
-allowlist) live here so there are no magic numbers buried in business logic.
-Values can be overridden via environment variables or a ``.env`` file.
+Model names, search sizes, limits and the allowed clone hosts: everything that can
+be changed with an environment variable or the ``.env`` file. Numbers that belong
+to one module only are constants at the top of that module.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     groq_temperature: float = 0.1
     groq_max_tokens: int = 1536
-    # Small helper calls (query rewrites, file summaries) use a
+    # Small helper calls (query rewrites) use a
     # smaller model with low reasoning effort: Groq rate limits are per model,
     # and with gpt-oss-120b the reasoning used up the small max_tokens, leaving
     # empty output (e.g. no query rewrites).
@@ -126,7 +126,7 @@ class Settings(BaseSettings):
     # --- Retrieval ---
     dense_k: int = 30
     sparse_k: int = 30
-    rrf_k: int = 60  # RRF damping constant
+    rrf_k: int = 60  # how much the first ranks count when lists are fused (hybrid.py)
     rerank_top_n: int = 20
     final_k: int = 10
 

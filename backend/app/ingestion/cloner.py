@@ -34,20 +34,19 @@ def _force_rmtree(path: Path) -> None:
             os.chmod(fpath, stat.S_IWRITE)
             func(fpath)
         except Exception:
-            pass  # best-effort; git clone will fail with a clear message if not cleared
+            pass  # may fail: clone_repo checks that the folder is gone
 
     shutil.rmtree(path, onerror=_handle_readonly)
 
 
-def clone_repo(git_url: str, dest_dir: Path) -> Path:
-    """Clone ``git_url`` into ``dest_dir`` and return the path.
+def clone_repo(git_url: str, dest_dir: Path) -> None:
+    """Clone ``git_url`` into ``dest_dir``.
 
     Raises ``CloneError`` on validation failure, timeout, or git error.
     """
     settings = get_settings()
     safe_url = validate_git_url(git_url, settings.allowed_hosts)
 
-    dest_dir = Path(dest_dir)
     if dest_dir.exists():
         _force_rmtree(dest_dir)
         # Verify it's actually gone — Windows can silently fail on locked files
@@ -60,7 +59,7 @@ def clone_repo(git_url: str, dest_dir: Path) -> Path:
 
     cmd = [
         "git",
-        "-c", "protocol.file.allow=never",  # block file:// protocol smuggling
+        "-c", "protocol.file.allow=never",  # never clone from a file:// path
         "clone",
         "--depth", "1",
         "--single-branch",
@@ -96,7 +95,6 @@ def clone_repo(git_url: str, dest_dir: Path) -> Path:
         raise CloneError(f"git clone failed: {stderr[:500]}")
 
     enforce_repo_size(dest_dir)
-    return dest_dir
 
 
 def enforce_repo_size(repo_dir: Path) -> None:
@@ -118,5 +116,5 @@ def enforce_repo_size(repo_dir: Path) -> None:
 
 
 def cleanup_repo(repo_dir: Path) -> None:
-    if Path(repo_dir).exists():
-        _force_rmtree(Path(repo_dir))
+    if repo_dir.exists():
+        _force_rmtree(repo_dir)

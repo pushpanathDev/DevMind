@@ -58,18 +58,23 @@ _NORMALIZE = {0x200B: None, 0x200C: None, 0x200D: None, 0xFEFF: None,
 
 
 def _cite(candidates: list[Source], first: int | None = None, last: int | None = None) -> str:
+    """[file:start-end] for the lines first to last of a source, or for the whole source."""
     if first is None:
         path, start, end = candidates[0]
         return f"[{path}:{start}-{end}]"
     last = last or first
     for path, start, end in candidates:
-        if start <= first <= end:  # absolute line numbers
-            return f"[{path}:{first}-{min(last, end) if last >= first else first}]"
-    path, start, end = candidates[0]  # otherwise: offsets inside the block
-    a, b = start + first - 1, start + last - 1
-    if a > end:
+        if start <= first <= end:  # line numbers of the file
+            if last < first:
+                last = first
+            last = min(last, end)
+            return f"[{path}:{first}-{last}]"
+    path, start, end = candidates[0]  # otherwise: line numbers counted from the start of the block
+    first = start + first - 1
+    last = start + last - 1
+    if first > end:
         return f"[{path}:{start}-{end}]"
-    return f"[{path}:{a}-{min(b, end)}]"
+    return f"[{path}:{first}-{min(last, end)}]"
 
 
 def fix_citations(text: str, sources: list[list[Source]]) -> str:
@@ -173,29 +178,40 @@ def flag_unknown_files(text: str, known_files: set[str]) -> str:
     """Mark file paths that are not in the repo (each path flagged once)."""
     if not known_files:
         return text
+
+    def is_known(path: str) -> bool:
+        """True for a path of the repo, also when its first folders are left out."""
+        for known in known_files:
+            if known == path or known.endswith("/" + path):
+                return True
+        return False
+
     # A path with a dropped folder is replaced by the real path when its file name is unique.
     by_name: dict[str, list[str]] = {}
-    for k in known_files:
-        by_name.setdefault(k.rsplit("/", 1)[-1], []).append(k)
+    for known in known_files:
+        by_name.setdefault(known.rsplit("/", 1)[-1], []).append(known)
     for path in set(_ANSWER_PATH_RE.findall(text)):
-        if path in known_files or any(k.endswith("/" + path) for k in known_files):
+        if is_known(path):
             continue
         same_name = by_name.get(path.rsplit("/", 1)[-1], [])
         if len(same_name) == 1:
             text = re.sub(r"(?<![\w./-])" + re.escape(path) + r"(?![\w/-])", same_name[0], text)
     flagged: set[str] = set()
-    out, pos = [], 0
-    for m in _ANSWER_PATH_RE.finditer(text):
-        path = m.group(0)
-        if path in flagged or path in known_files or any(k.endswith("/" + path) for k in known_files):
+    pieces = []
+    done = 0          # the text up to here is in pieces
+    for match in _ANSWER_PATH_RE.finditer(text):
+        path = match.group(0)
+        if path in flagged or is_known(path):
             continue
-        end = m.end() + (1 if text[m.end():m.end() + 1] == "`" else 0)
-        out.append(text[pos:end] + " (not found in this repo)")
-        pos = end
+        end = match.end()
+        if text[end:end + 1] == "`":
+            end += 1
+        pieces.append(text[done:end] + " (not found in this repo)")
+        done = end
         flagged.add(path)
     if flagged:
         logger.info("Flagged %d file path(s) not in the repo: %s", len(flagged), sorted(flagged))
-    return "".join(out) + text[pos:]
+    return "".join(pieces) + text[done:]
 
 
 # ─── Final text: code blocks are left alone ───────────────────────────────────
@@ -211,12 +227,12 @@ def _change_prose(text: str, change) -> str:
     out = []
     fence = ""
     for line in text.split("\n"):
-        m = _FENCE_RE.match(line)
+        match = _FENCE_RE.match(line)
         if fence:
             if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
                 fence = ""
-        elif m:
-            fence = m.group(1)
+        elif match:
+            fence = match.group(1)
         else:
             line = change(line)
         out.append(line)
@@ -245,12 +261,19 @@ def _fit_range(shown: list[tuple[int, int]], first: int, last: int) -> tuple[int
             joined.append((start, end))
     best = None
     for start, end in joined:
-        a, b = max(first, start), min(last, end)
-        if a <= b and (best is None or b - a > best[1] - best[0]):
-            best = (a, b)
+        cut_first = max(first, start)
+        cut_last = min(last, end)
+        if cut_first <= cut_last and (best is None or cut_last - cut_first > best[1] - best[0]):
+            best = (cut_first, cut_last)
     if best:
         return best
-    return min(shown, key=lambda r: max(r[0] - last, first - r[1]))
+
+    def distance(shown_range: tuple[int, int]) -> int:
+        """Lines between the citation and a shown range."""
+        start, end = shown_range
+        return max(start - last, first - end)
+
+    return min(shown, key=distance)
 
 
 def _head_end(part) -> int:
@@ -288,13 +311,13 @@ def widen_part_citations(text: str, parts: list) -> str:
     for part in parts:
         heads.append((part, _head_end(part)))
 
-    def widen(m: re.Match) -> str:
-        first = int(m.group(2))
-        last = max(first, int(m.group(3) or first))
+    def widen(match: re.Match) -> str:
+        first = int(match.group(2))
+        last = max(first, int(match.group(3) or first))
         for part, head_end in heads:
-            if m.group(1) == part.file_path and part.start_line <= first and last <= head_end:
+            if match.group(1) == part.file_path and part.start_line <= first and last <= head_end:
                 return f"{part.file_path}:{part.start_line}-{part.end_line}"
-        return m.group(0)
+        return match.group(0)
 
     return _change_prose(text, lambda line: _RANGE_RE.sub(widen, line))
 
@@ -306,8 +329,8 @@ def fit_citations(text: str, sources: list[list[Source]]) -> str:
         for path, start, end in group:
             by_file.setdefault(path, []).append((start, end))
 
-    def fit(m: re.Match) -> str:
-        path = m.group(1)
+    def fit(match: re.Match) -> str:
+        path = match.group(1)
         files = []
         for shown in by_file:
             # The model may drop the first folders of a path or put one in front.
@@ -316,9 +339,9 @@ def fit_citations(text: str, sources: list[list[Source]]) -> str:
         if path in by_file:
             files = [path]
         if len(files) != 1:       # not shown, or a short name that fits several files
-            return m.group(0)
-        first = int(m.group(2))
-        last = max(first, int(m.group(3) or first))
+            return match.group(0)
+        first = int(match.group(2))
+        last = max(first, int(match.group(3) or first))
         first, last = _fit_range(by_file[files[0]], first, last)
         if len(path) > len(files[0]):
             path = files[0]

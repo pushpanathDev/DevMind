@@ -5,22 +5,25 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
+_GENERATED_DIRS = {"generated", "gen", "dist", "build", "coverage"}
+_TEST_MARKERS = (".test.", ".spec.", ".cy.")
+
+
 def classify_chunk_type(file_path: str, language: str, kind: str = "") -> str:
-    """Classify indexed material for retrieval prioritisation."""
+    """What a file or chunk is: code, test, documentation, ... The search ranks by this type."""
     path = file_path.replace("\\", "/").lower()
     filename = path.rsplit("/", 1)[-1]
     if kind == "docstring":   # a window of a long docstring (chunker._label_docstring_windows)
         return "documentation"
-    if any(part in path.split("/") for part in ("generated", "gen", "dist", "build", "coverage")):
+    if _GENERATED_DIRS & set(path.split("/")):
         return "generated"
     if filename.endswith((".min.js", ".min.css", ".bundle.js", ".map")):
         return "generated"
-    if (
-        filename.startswith(("test_", "test.", "spec.", "spec_"))
-        or any(marker in filename for marker in (".test.", ".spec.", ".cy."))
-        or "/cypress/" in path
-    ):
+    if filename.startswith(("test_", "test.", "spec.", "spec_")) or "/cypress/" in path:
         return "test"
+    for marker in _TEST_MARKERS:
+        if marker in filename:
+            return "test"
     if language in {"markdown", "rst", "text"}:
         return "documentation"
     if language in {"html", "css", "scss", "sass", "less", "vue", "svelte"}:
@@ -34,7 +37,7 @@ def classify_chunk_type(file_path: str, language: str, kind: str = "") -> str:
 
 @dataclass
 class Chunk:
-    """A single AST-aware (or fallback line-window) unit of code."""
+    """One piece of a file: a function, a class, a section, or a window of lines."""
 
     id: str
     repo_id: str
@@ -54,7 +57,7 @@ class Chunk:
 
 @dataclass
 class RetrievedChunk:
-    """A chunk returned from retrieval, carrying scoring provenance."""
+    """A chunk found by a search, with its score and where it came from."""
 
     id: str
     file_path: str
@@ -65,26 +68,25 @@ class RetrievedChunk:
     kind: str
     code: str
     score: float = 0.0
-    rrf_score: float | None = None
     reranker_score: float | None = None
     sources: list[str] = field(default_factory=list)  # e.g. ["dense", "bm25"]
     chunk_type: str = ""
 
     @classmethod
-    def from_record(cls, rec: dict, score: float = 0.0, source: str = "") -> "RetrievedChunk":
+    def from_record(cls, record: dict, score: float = 0.0, source: str = "") -> "RetrievedChunk":
         return cls(
-            id=rec["id"],
-            file_path=rec["file_path"],
-            start_line=rec["start_line"],
-            end_line=rec["end_line"],
-            language=rec.get("language", ""),
-            symbol=rec.get("symbol", ""),
-            kind=rec.get("kind", ""),
-            code=rec.get("code", ""),
+            id=record["id"],
+            file_path=record["file_path"],
+            start_line=record["start_line"],
+            end_line=record["end_line"],
+            language=record.get("language", ""),
+            symbol=record.get("symbol", ""),
+            kind=record.get("kind", ""),
+            code=record.get("code", ""),
             score=score,
             sources=[source] if source else [],
-            chunk_type=rec.get("chunk_type") or classify_chunk_type(
-                rec["file_path"], rec.get("language", ""), rec.get("kind", "")
+            chunk_type=record.get("chunk_type") or classify_chunk_type(
+                record["file_path"], record.get("language", ""), record.get("kind", "")
             ),
         )
 

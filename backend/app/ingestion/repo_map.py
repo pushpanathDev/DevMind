@@ -1,11 +1,9 @@
-"""Build a compact repo map: file → top-level symbols.
+"""Build the repo map: a text with every file of the repo and the symbols it defines.
 
-The repo map is a text representation (~500–2000 tokens) of every file
-in the repo and the symbols it defines.  It is injected into every LLM
-call so the model always knows the full structure of the codebase, even
-when retrieved chunks don't cover it.
+It goes into the prompt only for overview questions when no main code was
+found (llm/context.py), so the model still sees how the repo is built.
 
-Inspired by aider's repo-map approach.
+The idea comes from aider's repo map.
 """
 
 from __future__ import annotations
@@ -17,7 +15,7 @@ from ..domain import Chunk
 
 logger = logging.getLogger("devmind.ingestion.repo_map")
 
-_MAX_MAP_CHARS = 12_000
+_MAX_MAP_CHARS = 12_000   # a longer map is cut
 
 
 def build_repo_map(chunks: list[Chunk]) -> str:
@@ -38,11 +36,11 @@ def build_repo_map(chunks: list[Chunk]) -> str:
             def shortest_path
     """
     by_file: dict[str, list[Chunk]] = defaultdict(list)
-    for c in chunks:
-        by_file[c.file_path].append(c)
+    for chunk in chunks:
+        by_file[chunk.file_path].append(chunk)
 
     for file_chunks in by_file.values():
-        file_chunks.sort(key=lambda c: c.start_line)
+        file_chunks.sort(key=lambda chunk: chunk.start_line)
 
     tree = _build_tree(by_file)
     lines = _render_tree(tree, indent=0)
@@ -52,7 +50,7 @@ def build_repo_map(chunks: list[Chunk]) -> str:
         text = text[:_MAX_MAP_CHARS] + "\n… [repo map truncated]"
 
     logger.info("Repo map: %d files, %d symbols, %d chars",
-                len(by_file), sum(len(v) for v in by_file.values()), len(text))
+                len(by_file), len(chunks), len(text))
     return text
 
 
@@ -64,7 +62,7 @@ def _symbol_label(chunk: Chunk) -> str:
     if not name or name.startswith("L"):
         return ""
 
-    if kind in ("function", "method", "arrow_function", "generator_function"):
+    if kind in ("function", "method", "arrow_function"):
         return f"def {name}"
     if kind == "class":
         return f"class {name}"
@@ -76,10 +74,7 @@ def _symbol_label(chunk: Chunk) -> str:
 
 
 def _build_tree(by_file: dict[str, list[Chunk]]) -> dict:
-    """Build a nested dict representing the directory tree.
-
-    Leaf nodes have a special '_symbols' key with the symbol labels.
-    """
+    """The folders as nested dicts: "folder/" -> a dict like this one, "file.py" -> its symbol labels."""
     root: dict = {}
     for file_path, chunks in sorted(by_file.items()):
         parts = file_path.replace("\\", "/").split("/")
@@ -89,38 +84,35 @@ def _build_tree(by_file: dict[str, list[Chunk]]) -> dict:
 
         filename = parts[-1]
         symbols = []
-        for c in chunks:
-            label = _symbol_label(c)
+        for chunk in chunks:
+            label = _symbol_label(chunk)
             if label:
                 symbols.append(label)
-        node[filename] = {"_symbols": symbols}
+        node[filename] = symbols
 
     return root
 
 
 def _render_tree(tree: dict, indent: int) -> list[str]:
-    """Render the tree dict into indented lines."""
+    """The tree as indented lines, folders before files."""
     lines: list[str] = []
     prefix = "  " * indent
 
-    dirs = sorted(k for k in tree if k.endswith("/"))
-    files = sorted(k for k in tree if not k.endswith("/"))
-
-    for d in dirs:
-        lines.append(f"{prefix}{d}")
-        lines.extend(_render_tree(tree[d], indent + 1))
-
-    for f in files:
-        node = tree[f]
-        if isinstance(node, dict) and "_symbols" in node:
-            symbols = node["_symbols"]
-            if symbols:
-                lines.append(f"{prefix}{f}")
-                for s in symbols:
-                    lines.append(f"{prefix}  {s}")
-            else:
-                lines.append(f"{prefix}{f}")
+    folders = []
+    files = []
+    for name in sorted(tree):
+        if name.endswith("/"):
+            folders.append(name)
         else:
-            lines.append(f"{prefix}{f}")
+            files.append(name)
+
+    for name in folders:
+        lines.append(f"{prefix}{name}")
+        lines.extend(_render_tree(tree[name], indent + 1))
+
+    for name in files:
+        lines.append(f"{prefix}{name}")
+        for symbol in tree[name]:
+            lines.append(f"{prefix}  {symbol}")
 
     return lines

@@ -1,31 +1,15 @@
-"""Conversation CRUD service — Phase 2 W4.
-
-Responsibilities
-────────────────
-  create()         Persist a new Conversation row and return it.
-  list_for_repo()  Fetch all conversations for a repo (newest first).
-  get()            Fetch one conversation with its full message list.
-  delete()         Hard-delete a conversation and all its messages.
-  add_message()    Append one turn (user | assistant) and bump metadata.
-  prepare_retry()  Remove the old answer of a question that is asked again.
-  get_history()    Return the last N messages as plain dicts for LLM injection.
-"""
+"""Save and load conversations and their messages."""
 
 from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
 
 from sqlalchemy.orm import selectinload
 
-from ..db import Conversation, ConversationMessage, Repo, SessionLocal
+from ..db import Conversation, ConversationMessage, Repo, SessionLocal, _utcnow
 
 logger = logging.getLogger("devmind.conversation")
-
-
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 # ─── CRUD ─────────────────────────────────────────────────────────────────────
@@ -33,17 +17,16 @@ def _utcnow() -> datetime:
 def create(repo_id: str, user_id: str, title: str = "New Conversation", mode: str = "rag") -> Conversation:
     """Create and persist a new conversation. Returns the detached ORM row."""
     with SessionLocal() as session:
-        # Verify repo exists
         repo = session.get(Repo, repo_id)
         if repo is None:
             raise ValueError(f"Repo {repo_id} not found")
 
-        conv = Conversation(repo_id=repo_id, user_id=user_id, title=title[:200], mode=mode)
-        session.add(conv)
+        conversation = Conversation(repo_id=repo_id, user_id=user_id, title=title[:200], mode=mode)
+        session.add(conversation)
         session.commit()
-        session.refresh(conv)
-        logger.debug("Created conversation %s for repo %s", conv.id, repo_id)
-        return conv
+        session.refresh(conversation)
+        logger.debug("Created conversation %s for repo %s", conversation.id, repo_id)
+        return conversation
 
 
 def list_for_repo(repo_id: str, user_id: str) -> list[Conversation]:
@@ -69,19 +52,15 @@ def get(conv_id: str) -> Conversation | None:
         )
 
 
-def delete(conv_id: str) -> bool:
-    """
-    Delete a conversation and all its messages.
-    Returns True if found and deleted, False if not found.
-    """
+def delete(conv_id: str) -> None:
+    """Delete a conversation and all its messages."""
     with SessionLocal() as session:
-        conv = session.get(Conversation, conv_id)
-        if conv is None:
-            return False
-        session.delete(conv)
+        conversation = session.get(Conversation, conv_id)
+        if conversation is None:
+            return
+        session.delete(conversation)
         session.commit()
         logger.debug("Deleted conversation %s", conv_id)
-        return True
 
 
 def add_message(
@@ -98,7 +77,7 @@ def add_message(
     Also bumps conversation.updated_at and conversation.message_count.
     """
     with SessionLocal() as session:
-        msg = ConversationMessage(
+        message = ConversationMessage(
             conversation_id=conv_id,
             role=role,
             content=content,
@@ -107,18 +86,18 @@ def add_message(
             confidence=confidence,
             step_count=step_count,
         )
-        session.add(msg)
+        session.add(message)
 
-        conv = session.get(Conversation, conv_id)
-        if conv:
-            conv.updated_at = _utcnow()
-            conv.message_count += 1
-            # Auto-title from first user message (if still the default)
-            if role == "user" and conv.title == "New Conversation":
-                conv.title = content[:80].strip().replace("\n", " ")
+        conversation = session.get(Conversation, conv_id)
+        if conversation:
+            conversation.updated_at = _utcnow()
+            conversation.message_count += 1
+            # The first question becomes the title, unless the user has set one.
+            if role == "user" and conversation.title == "New Conversation":
+                conversation.title = content[:80].strip().replace("\n", " ")
 
         session.commit()
-        return msg
+        return message
 
 
 def prepare_retry(conv_id: str, question: str) -> bool:
@@ -134,8 +113,8 @@ def prepare_retry(conv_id: str, question: str) -> bool:
         ).all()
         for answer in answers:
             session.delete(answer)
-        conv = session.get(Conversation, conv_id)
-        conv.message_count -= len(answers)
+        conversation = session.get(Conversation, conv_id)
+        conversation.message_count -= len(answers)
         session.commit()
         return True
 
@@ -143,9 +122,9 @@ def prepare_retry(conv_id: str, question: str) -> bool:
 def update_title(conv_id: str, title: str) -> None:
     """Allow callers to rename a conversation."""
     with SessionLocal() as session:
-        conv = session.get(Conversation, conv_id)
-        if conv:
-            conv.title = title[:200]
+        conversation = session.get(Conversation, conv_id)
+        if conversation:
+            conversation.title = title[:200]
             session.commit()
 
 
@@ -168,8 +147,8 @@ def get_history(conv_id: str, last_n_pairs: int = 3) -> list[dict]:
             .limit(last_n_pairs * 2)  # 2 messages per pair
             .all()
         )
-        # Reverse so oldest is first (chronological for the LLM)
+        # The rows are newest first; the model reads them oldest first.
         history = []
-        for m in reversed(rows):
-            history.append({"role": m.role, "content": m.content[:600]})
+        for message in reversed(rows):
+            history.append({"role": message.role, "content": message.content[:600]})
         return history

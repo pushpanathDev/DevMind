@@ -20,6 +20,7 @@ import httpx
 
 from ..config import get_settings
 from ..domain import RetrievedChunk
+from ..user_errors import is_rate_limit
 from .context import (
     _INSUFFICIENT_CONTEXT_MESSAGE,
     _build_messages,
@@ -79,7 +80,7 @@ class GroqKeyPool:
         for k in api_keys:
             self._keys.append(_Key(k))
         self._next = 0
-        self._lock = threading.Lock()   # the summarizer calls from several threads
+        self._lock = threading.Lock()   # questions run in several threads
 
     def __len__(self) -> int:
         return len(self._keys)
@@ -160,16 +161,8 @@ def _retry_after_seconds(exc: Exception) -> float | None:
     return float(match.group(1) or 0) * 60 + float(match.group(2) or 0)
 
 
-def _is_rate_limit_error(exc: Exception) -> bool:
-    return (
-        isinstance(exc, PoolExhaustedError)
-        or getattr(exc, "status_code", None) == 429
-        or "429" in str(exc)
-    )
-
-
 def helper_model_kwargs() -> dict:
-    """Model arguments for small helper calls (query rewrites, summaries)."""
+    """Model arguments for small helper calls (query rewrites)."""
     settings = get_settings()
     kwargs: dict = {"model": settings.groq_helper_model}
     if settings.groq_helper_reasoning_effort:
@@ -193,7 +186,7 @@ def _sync_pool_call(settings, messages: list[dict], max_tokens: int, **kwargs):
             try:
                 return entry._sync.chat.completions.create(**call, max_tokens=max_tokens, messages=messages)
             except Exception as exc:
-                if not _is_rate_limit_error(exc):
+                if not is_rate_limit(exc):
                     raise
                 pool.mark_limited(model, entry.api_key, _retry_after_seconds(exc) or 60.0)
         wait = pool.soonest_wait(model)
@@ -262,7 +255,7 @@ async def astream_answer(
             return
         except Exception as exc:
             # Once tokens are sent, another key would repeat the answer, so re-raise.
-            if not _is_rate_limit_error(exc) or tokens > 0:
+            if not is_rate_limit(exc) or tokens > 0:
                 raise
             pool.mark_limited(model, entry.api_key, _retry_after_seconds(exc) or 60.0)
     raise PoolExhaustedError(pool.soonest_wait(model))

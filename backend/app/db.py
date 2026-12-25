@@ -6,6 +6,7 @@ conversations with their messages, and chunks (code plus pgvector embedding).
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 import uuid
@@ -49,17 +50,6 @@ class User(Base):
         DateTime, default=_utcnow, onupdate=_utcnow
     )
 
-    def to_dict(self) -> dict:
-        return {
-            "id":         self.id,
-            "github_id":  self.github_id,
-            "email":      self.email,
-            "name":       self.name,
-            "avatar_url": self.avatar_url,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
-        }
-
 
 # ─── Repo ─────────────────────────────────────────────────────────────────────
 
@@ -76,11 +66,11 @@ class Repo(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     file_count: Mapped[int] = mapped_column(Integer, default=0)
-    edge_count: Mapped[int] = mapped_column(Integer, default=0)   # Phase 2: call edges
+    edge_count: Mapped[int] = mapped_column(Integer, default=0)   # call edges
     error: Mapped[str] = mapped_column(Text, default="")
-    # Phase 2: SHA of the last commit that was indexed (enables incremental re-index)
+    # The commit that was indexed; the links to GitHub point to it.
     last_commit_sha: Mapped[str | None] = mapped_column(String(40), nullable=True, default=None)
-    # Compact file→symbols text map injected into every LLM call
+    # Text with all files and their symbols, for overview questions without main code (llm/context.py).
     repo_map: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -159,12 +149,12 @@ class CallEdge(Base):
         }
 
 
-# ─── Conversation (Phase 2 W4) ────────────────────────────────────────────────
+# ─── Conversation ─────────────────────────────────────────────────────────────
 
 class Conversation(Base):
     """
     A named chat session tied to a single repo.
-    Title defaults to the first 60 chars of the user's opening question.
+    Title defaults to the first 80 characters of the user's opening question.
     mode: "rag" | "agent"
     """
     __tablename__ = "conversations"
@@ -223,14 +213,13 @@ class ConversationMessage(Base):
     conversation: Mapped["Conversation"] = relationship("Conversation", back_populates="messages")
 
     def to_dict(self) -> dict:
-        import json as _json
         return {
             "id":              self.id,
             "conversation_id": self.conversation_id,
             "role":            self.role,
             "content":         self.content,
-            "citations":       _json.loads(self.citations) if self.citations else [],
-            "contexts":        _json.loads(self.contexts) if self.contexts else [],
+            "citations":       json.loads(self.citations) if self.citations else [],
+            "contexts":        json.loads(self.contexts) if self.contexts else [],
             "confidence":      self.confidence,
             "confidence_label": confidence_label(self.confidence),
             "step_count":      self.step_count,
@@ -239,7 +228,7 @@ class ConversationMessage(Base):
         }
 
 
-# ─── Chunks ───────────────────────────────────────────────────────────────────
+# ─── Usage ────────────────────────────────────────────────────────────────────
 
 class UsageEvent(Base):
     """One counted question or indexing run. No foreign keys: rows outlive deleted chats and repos."""
@@ -250,6 +239,8 @@ class UsageEvent(Base):
     kind:       Mapped[str]      = mapped_column(String(16))   # question | agent | index
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
 
+
+# ─── Chunks ───────────────────────────────────────────────────────────────────
 
 # Embedding size of jina-embeddings-v2-base-code, the default EMBEDDING_MODEL in config.py.
 EMBEDDING_DIM = 768
@@ -274,8 +265,7 @@ class ChunkRow(Base):
 
 # ─── Engine + session ─────────────────────────────────────────────────────────
 
-_settings = get_settings()
-_database_url = _settings.database_url
+_database_url = get_settings().database_url
 # Plain PostgreSQL URLs make SQLAlchemy select psycopg2 by default. The project
 # depends on psycopg 3, so explicitly select that driver for generic URL schemes.
 for _postgres_scheme in ("postgresql://", "postgres://"):
