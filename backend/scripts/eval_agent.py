@@ -3,7 +3,7 @@
 For each question the normal retrieval runs once. Plain RAG answers from those
 chunks, plus the callers a "what calls X" question asks for; the agent starts from them, follows the code, and answers from what it
 returns. The chunks, the focus names and the final text come from the same functions as
-in the app; an answer from chunks that the agent changed gets the longer output limit (deep_mode). Results are saved after every question and
+in the app; an answer from chunks that the agent changed gets the longer output limit (is_deep). Results are saved after every question and
 saved ids are skipped, so the run can be split in batches.
 An agent run that ends in rate_limited is saved too, with the chunks it returned.
 
@@ -80,7 +80,7 @@ def shown_chunks(question: str, contexts: list, deep: bool) -> list:
     from app.llm.context import _build_messages
     from app.retrieval.pinning import focus_names
 
-    messages, _ = _build_messages(question, contexts, False, get_settings(), deep_mode=deep,
+    messages, _ = _build_messages(question, contexts, False, get_settings(), is_deep=deep,
                                   focus=focus_names(question))
     return contexts[:messages[-1]["content"].count("\n=== END SOURCE ")]
 
@@ -94,7 +94,7 @@ async def write_answer(repo_id: str, question: str, contexts: list, deep: bool) 
     await asyncio.sleep(PAUSE_S)
     started = time.monotonic()
     parts = []
-    async for token in groq_client.astream_answer(question, contexts, deep_mode=deep,
+    async for token in groq_client.astream_answer(question, contexts, is_deep=deep,
                                                   focus=focus_names(question)):
         parts.append(token)
     seconds = time.monotonic() - started

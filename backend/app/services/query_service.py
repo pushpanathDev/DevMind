@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 
 from ..config import get_settings
 from ..db import Repo, SessionLocal
@@ -45,7 +46,7 @@ def _prioritize_chunk_types(
     backend_intent: bool = False,
     max_chunks_per_file: int | None = None,
     demote_peripheral: bool = False,
-    overview: bool = False,
+    is_overview: bool = False,
 ) -> list[RetrievedChunk]:
     """Prefer implementation evidence without discarding useful fallback context.
 
@@ -53,47 +54,44 @@ def _prioritize_chunk_types(
     demote_peripheral, SDK/client/CLI/integration code ranks after the main
     package within the same chunk type. For overview questions, docs rank with code.
     """
-    # Supporting chunks (callees from other files, constants) are always kept, last.
-    stitched = []
     pinned = []
+    rest = []
+    stitched = []      # callees from other files and constants: added last, on top of final_k
     for chunk in chunks:
-        if {"stitched", "constant"} & set(chunk.sources):
+        is_stitched = "stitched" in chunk.sources or "constant" in chunk.sources
+        is_pinned = "overview" in chunk.sources or "symbol" in chunk.sources
+        if is_stitched:
             stitched.append(chunk)
-        if {"overview", "symbol"} & set(chunk.sources):
+        if is_pinned:
             pinned.append(chunk)
+        if not is_stitched and not is_pinned:
+            rest.append(chunk)
+
     priorities = _CHUNK_TYPE_PRIORITY.copy()
     if backend_intent:
         priorities.update({"frontend": 6, "test": 7, "documentation": 8, "generated": 9})
-    if overview:
+    if is_overview:
         priorities.update({"documentation": 0, "generated": 0})
-    rest = []
-    for chunk in chunks:
-        if chunk not in pinned and chunk not in stitched:
-            rest.append(chunk)
-    ranked = sorted(
-        rest,
-        key=lambda chunk: (
-            priorities.get(chunk.chunk_type, 4),
-            demote_peripheral and hybrid.is_peripheral(chunk.file_path),
-            -chunk.score,
-        ),
-    )
-    if max_chunks_per_file is None:
-        primary = pinned + ranked[: max(0, final_k - len(pinned))]
-        return primary + stitched
+
+    def order(chunk: RetrievedChunk) -> tuple:
+        """By chunk type, then the main package before peripheral code, then the best score."""
+        is_peripheral = demote_peripheral and hybrid.is_peripheral(chunk.file_path)
+        return priorities.get(chunk.chunk_type, 4), is_peripheral, -chunk.score
 
     selected: list[RetrievedChunk] = []
     per_file: dict[str, int] = {}
 
     def add(chunk: RetrievedChunk) -> None:
+        """Select the chunk, unless its file already has max_chunks_per_file."""
         path = chunk.file_path or ""
-        if per_file.get(path, 0) < max_chunks_per_file:
+        count = per_file.get(path, 0)
+        if max_chunks_per_file is None or count < max_chunks_per_file:
             selected.append(chunk)
-            per_file[path] = per_file.get(path, 0) + 1
+            per_file[path] = count + 1
 
     for chunk in pinned:
         add(chunk)
-    for chunk in ranked:
+    for chunk in sorted(rest, key=order):
         if len(selected) >= final_k:
             break
         add(chunk)
@@ -110,7 +108,7 @@ def _is_connection_error(exc: Exception) -> bool:
     """Transport-level errors that mean a stale or broken Groq connection."""
     text = str(exc).lower()
     markers = ("connection refused", "ssl", "broken pipe", "eof", "connect error", "remotedisconnected")
-    return any(m in text for m in markers)
+    return any(marker in text for marker in markers)
 
 
 def _ensure_ready(repo_id: str) -> str:
@@ -130,7 +128,7 @@ def _get_repo_map(repo_id: str) -> str | None:
         repo = session.get(Repo, repo_id)
         if repo is None:
             return None
-        return getattr(repo, "repo_map", None)
+        return repo.repo_map
 
 
 def _expand_queries(question: str) -> list[str]:
@@ -149,102 +147,82 @@ _PART_SEARCH_WORKERS = 2
 _PART_HITS = 6            # minimum hits searched per part
 
 
+def _search_each(repo_id: str, queries: list[str], final_k: int, workers: int,
+                 timings: dict) -> tuple[list[list[RetrievedChunk]], Exception | None]:
+    """Search each query in a thread: one list of hits per query ([] if it failed), and the last error.
+
+    The hits are not reranked: the caller joins them first and reranks once.
+    """
+    # Each search keeps its own timings; they are added up below, so the sum
+    # of a stage can be longer than the wall time (the searches overlap).
+    query_timings = []
+    futures = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for query in queries:
+            query_time = {}
+            query_timings.append(query_time)
+            futures.append(pool.submit(hybrid.retrieve, repo_id, query, final_k,
+                                       timings=query_time, rerank=False))
+
+    hits_per_query: list[list[RetrievedChunk]] = []
+    last_error: Exception | None = None
+    for query, future in zip(queries, futures):
+        try:
+            hits_per_query.append(future.result())
+        except Exception as exc:  # noqa: BLE001 — the other searches still count
+            logger.warning("Search for '%.60s' failed: %s", query, exc)
+            hits_per_query.append([])
+            last_error = exc
+
+    for query_time in query_timings:
+        for stage, seconds in query_time.items():
+            timings[stage] = timings.get(stage, 0.0) + seconds
+    return hits_per_query, last_error
+
+
 def _per_part_retrieve(repo_id: str, question: str, parts: list[str], final_k: int,
                        timings: dict) -> list[RetrievedChunk]:
-    """One search per part, each ranked against its own part, merged round-robin.
+    """One search per part, merged round-robin, then reranked against the whole question.
 
     Every part keeps its best hits: a 7-stage trace question got no code for
     most stages when ranked against the whole question.
     """
-    per_part = max(2, -(-final_k // len(parts)) + 1)
-    # One embedding request for the question and all parts; the searches
-    # below then read the vectors from the query cache.
-    t = time.perf_counter()
+    per_part = max(2, math.ceil(final_k / len(parts)) + 1)
+    # One embedding request for the question and all parts; the searches read the query cache.
+    started = time.perf_counter()
     embedder.embed_queries([question] + parts)
-    timings["embed"] = timings.get("embed", 0.0) + time.perf_counter() - t
-    # Two searches run at a time and do not rerank: the merged hits are
-    # reranked once, against the whole question, after the loop below.
-    # Each search keeps its own timings; they are added up below, so the sum
-    # of a stage can be longer than the wall time (two searches run at once).
-    part_timings = []
-    for p in parts:
-        part_timings.append({})
-    with ThreadPoolExecutor(max_workers=_PART_SEARCH_WORKERS) as pool:
-        futures = []
-        for p, pt in zip(parts, part_timings):
-            futures.append(pool.submit(hybrid.retrieve, repo_id, p, max(per_part, _PART_HITS),
-                                       timings=pt, rerank=False))
-        ranked: list[list[RetrievedChunk]] = []
-        for p, f in zip(parts, futures):
-            try:
-                ranked.append(f.result())
-            except Exception as exc:  # noqa: BLE001 — the other parts still count
-                logger.warning("Search for part failed (%s): %.60s", exc, p)
-                ranked.append([])   # still answered, from the code the other searches found
-    for t in part_timings:
-        for stage, secs in t.items():
-            timings[stage] = timings.get(stage, 0.0) + secs
-    trimmed = []
-    for hits in ranked:
-        trimmed.append(hits[:per_part])
-    ranked = trimmed
-    out: list[RetrievedChunk] = []
+    hybrid._add_time(timings, "embed", started)
+    # A failed part is still answered, from the code the other searches found.
+    hits_per_part, _ = _search_each(repo_id, parts, max(per_part, _PART_HITS), _PART_SEARCH_WORKERS, timings)
+
+    chunks: list[RetrievedChunk] = []
     seen: set[str] = set()
     for rank in range(per_part):
-        for hits in ranked:
-            if rank < len(hits) and hits[rank].id not in seen and len(out) < final_k:
+        for hits in hits_per_part:
+            if rank < len(hits) and hits[rank].id not in seen and len(chunks) < final_k:
                 seen.add(hits[rank].id)
-                out.append(hits[rank])
-    if not out:   # every part search failed: search the question whole
+                chunks.append(hits[rank])
+    if not chunks:   # every part search failed: search the question whole
         return hybrid.retrieve(repo_id, question, final_k=final_k, timings=timings)
-    hybrid.apply_rerank(question, out, timings)
-    return out
+    hybrid.apply_rerank(question, chunks, timings)
+    return chunks
 
 
 def _multi_query_retrieve(repo_id: str, queries: list[str], final_k: int,
                           timings: dict) -> list[RetrievedChunk]:
-    """Run the sub-queries in parallel (the cross-encoder is thread-safe), RRF-fuse, rerank."""
-    all_ranked: list[list[RetrievedChunk]] = []
-    last_exc: Exception | None = None
-    # One embedding request for all queries; the searches read the cache.
-    t = time.perf_counter()
+    """Search all queries at once, join the hits with RRF, rerank against the first query."""
+    # One embedding request for all queries; the searches read the query cache.
+    started = time.perf_counter()
     embedder.embed_queries(queries)
-    timings["embed"] = timings.get("embed", 0.0) + time.perf_counter() - t
-    # Each query keeps its own timings; they are added up below, so the sum of
-    # a stage can be longer than the wall time (the queries run at once).
-    query_timings = []
-    for q in queries:
-        query_timings.append({})
-    with ThreadPoolExecutor(max_workers=len(queries)) as pool:
-        future_to_q = {}
-        for q, qt in zip(queries, query_timings):
-            future = pool.submit(hybrid.retrieve, repo_id, q, final_k * 2,
-                                 timings=qt, rerank=False)
-            future_to_q[future] = q
-        for future in as_completed(future_to_q):
-            q = future_to_q[future]
-            try:
-                hits = future.result()
-                if hits:
-                    all_ranked.append(hits)
-                    logger.debug("Sub-query returned %d hits: %.60s", len(hits), q)
-            except Exception as exc:
-                last_exc = exc
-                logger.warning("Sub-query '%.60s' failed: %s", q, exc)
+    hybrid._add_time(timings, "embed", started)
+    hits_per_query, last_error = _search_each(repo_id, queries, final_k * 2, len(queries), timings)
 
-    for t in query_timings:
-        for stage, secs in t.items():
-            timings[stage] = timings.get(stage, 0.0) + secs
-
-    if not all_ranked:
-        if last_exc is not None:
-            raise last_exc  # every sub-query failed: surface why, don't answer from nothing
-        return []
-
-    fused = hybrid._rrf_fuse(all_ranked, get_settings().rrf_k)
-    # Fusion leaves RRF scores, so chunks from the generic sub-queries can
-    # outrank the answer. Rerank the pool against the user's own question.
-    candidates = fused[: get_settings().rerank_top_n]
+    chunks = hybrid._rrf_fuse(hits_per_query, get_settings().rrf_k)
+    if not chunks and last_error is not None:
+        raise last_error  # nothing found and a search failed: surface why, don't answer from nothing
+    # RRF scores let chunks from the generic queries outrank the answer, so the
+    # best ones are reranked against the user's own question.
+    candidates = chunks[: get_settings().rerank_top_n]
     hybrid.apply_rerank(queries[0], candidates, timings)
     return candidates[:final_k]
 
@@ -259,27 +237,27 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
     repo_name = _ensure_ready(repo_id)
     settings = get_settings()
     flow_intent = is_flow_question(question)
-    k = final_k or settings.final_k
-    # k is the output count; the flow file cap is applied after ranking.
+    final_k = final_k or settings.final_k
+    # The file cap of flow questions is applied after ranking.
     file_limit = 2 if flow_intent else None
     backend_intent = is_backend_implementation_question(question)
 
-    overview = is_overview_question(question, repo_name)
-    code = main_code(repo_id) if overview else []
+    is_overview = is_overview_question(question, repo_name)
+    code = main_code(repo_id) if is_overview else []
     # With enough main code there is no room for search hits. A small repo has less: it is searched too.
     code_is_enough = len(code) == OVERVIEW_CODE_PARTS
     started = time.perf_counter()
     parts = []
-    if not overview and len(question.split()) > _DECOMPOSE_MIN_WORDS:
+    if not is_overview and len(question.split()) > _DECOMPOSE_MIN_WORDS:
         parts = query_rewriter.decompose(question)
     timings["decompose"] = time.perf_counter() - started
-    wide_k = int(k * 1.5)   # for long and deep questions
+    wide_k = int(final_k * 1.5)   # for long and deep questions
     if code_is_enough:
         chunks = []
-    elif overview:
+    elif is_overview:
         logger.debug("Overview question — multi-query expansion")
         chunks = _multi_query_retrieve(
-            repo_id, _expand_queries(question), final_k=k, timings=timings,
+            repo_id, _expand_queries(question), final_k=final_k, timings=timings,
         )
     elif parts:
         chunks = _per_part_retrieve(repo_id, question, parts, final_k=wide_k, timings=timings)
@@ -287,11 +265,11 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
         logger.debug("Deep question — wider net")
         chunks = hybrid.retrieve(repo_id, question, final_k=wide_k, timings=timings)
     else:
-        chunks = hybrid.retrieve(repo_id, question, final_k=k, timings=timings)
+        chunks = hybrid.retrieve(repo_id, question, final_k=final_k, timings=timings)
 
     started = time.perf_counter()
     chunks = pin_named_symbols(repo_id, question, chunks)
-    if overview:
+    if is_overview:
         chunks = pin_overview(repo_id, chunks, code)
     if not code_is_enough:
         chunks = stitch_context(chunks, repo_id)
@@ -302,10 +280,10 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
 
     # Type preference goes last: the steps above add and reorder candidates.
     chunks = _prioritize_chunk_types(
-        chunks, k, backend_intent=backend_intent,
+        chunks, final_k, backend_intent=backend_intent,
         max_chunks_per_file=file_limit,
         demote_peripheral=not hybrid.mentions_peripheral(question),
-        overview=overview,
+        is_overview=is_overview,
     )
     for rank, chunk in enumerate(chunks, start=1):
         logger.info(
@@ -315,19 +293,19 @@ def retrieve(repo_id: str, question: str, final_k: int | None = None, *,
     return chunks
 
 
-def _chunk_to_dict(c: RetrievedChunk) -> dict:
+def _chunk_to_dict(chunk: RetrievedChunk) -> dict:
     return {
-        "file":       c.file_path,
-        "start_line": c.start_line,
-        "end_line":   c.end_line,
-        "language":   c.language,
-        "symbol":     c.symbol,
-        "kind":       c.kind,
-        "chunk_type": c.chunk_type,
-        "code":       c.code,
-        "score":      c.score,
-        "sources":    c.sources,
-        "is_stitch":  "stitched" in c.sources,
+        "file":       chunk.file_path,
+        "start_line": chunk.start_line,
+        "end_line":   chunk.end_line,
+        "language":   chunk.language,
+        "symbol":     chunk.symbol,
+        "kind":       chunk.kind,
+        "chunk_type": chunk.chunk_type,
+        "code":       chunk.code,
+        "score":      chunk.score,
+        "sources":    chunk.sources,
+        "is_stitch":  "stitched" in chunk.sources,
     }
 
 
@@ -460,7 +438,7 @@ def answer_contexts(repo_id: str, question: str, retrieved: list[RetrievedChunk]
     return add_callers(repo_id, question, contexts), is_deep
 
 
-def final_text(answer: str, contexts: list[RetrievedChunk], repo_id: str, overview: bool = False) -> str:
+def final_text(answer: str, contexts: list[RetrievedChunk], repo_id: str, is_overview: bool = False) -> str:
     """The finished answer with its citations, file names and line breaks corrected."""
     sources = context_sources(contexts)
     known_files = set()
@@ -468,21 +446,21 @@ def final_text(answer: str, contexts: list[RetrievedChunk], repo_id: str, overvi
         known_files.add(record.get("file_path", ""))
     text = flag_unknown_files(fix_citations(answer, sources), known_files)
     text = fit_citations(text, sources)
-    if overview:
+    if is_overview:
         parts = []
-        for c in contexts:
-            if "overview" in c.sources and c.chunk_type == "code":
-                parts.append(c)
+        for chunk in contexts:
+            if "overview" in chunk.sources and chunk.chunk_type == "code":
+                parts.append(chunk)
         text = widen_part_citations(text, parts)
     return remove_br(text)
 
 
 def _final_events(answer_text: str, sent_text: str, contexts: list[RetrievedChunk],
-                  repo_id: str, confidence: float | None, overview: bool) -> list[dict]:
+                  repo_id: str, confidence: float | None, is_overview: bool) -> list[dict]:
     """Return the replace and meta_update events the finished answer needs."""
     # Markers can be split across tokens, so citations are fixed on the full
     # text and sent once as a replacement (the UI and the saved message use it).
-    fixed = final_text(answer_text, contexts, repo_id, overview)
+    fixed = final_text(answer_text, contexts, repo_id, is_overview)
 
     events = []
     if fixed != sent_text:
@@ -508,41 +486,57 @@ def _error_events(text: str) -> list[dict]:
     return [{"type": "error", "content": text}, {"type": "done"}]
 
 
+async def _retrieval_events(repo_id: str, question: str, final_k: int | None, contexts: list[RetrievedChunk],
+                            timings: dict):
+    """Run the retrieval in a thread and yield status events. Puts the chunks it found into contexts."""
+    # It can take 30–90 s when embedding retries fire, and proxies drop a connection
+    # silent for 60 s, so a status event goes out every 15 s.
+    task = asyncio.create_task(asyncio.to_thread(retrieve, repo_id, question, final_k, timings=timings))
+    time_left = _RETRIEVAL_TIMEOUT
+    while time_left > 0:
+        done, _ = await asyncio.wait({task}, timeout=min(_KEEPALIVE_INTERVAL, time_left))
+        if done:
+            contexts.extend(task.result())
+            return
+        time_left -= _KEEPALIVE_INTERVAL
+        yield {"type": "status", "content": "Retrieving…"}
+    task.cancel()
+    raise asyncio.TimeoutError()
+
+
+async def _focus_and_flow(repo_id: str, question: str, contexts: list[RetrievedChunk],
+                          is_overview: bool) -> tuple[list[str], list[dict]]:
+    """The names whose lines stay when a chunk is cut, and for an overview the calls between its parts."""
+    focus = focus_names(question)
+    if not is_overview:
+        return focus, []
+    links = await asyncio.to_thread(part_links, repo_id, contexts)
+    for link in links:
+        focus.append(link["text"])
+    return focus, call_flow(links)
+
+
 async def astream_answer_question(repo_id: str, question: str, final_k: int | None = None,
                                   conversation_history: list[dict] | None = None, mode: str = "rag"):
     """Yield status, agent_step, agent_done, error, rate_limit, meta, token, replace, meta_update
     and done events. In mode "agent" the agent looks for more code after the normal retrieval."""
     search_question = question
-    t_start = time.perf_counter()
+    started = time.perf_counter()
     timings: dict[str, float] = {}   # stage -> seconds, logged at the end
+    contexts: list[RetrievedChunk] = []
     try:
         # Step 1: follow-ups ("which agent uses it?") are searched as standalone questions.
         if conversation_history:
-            t = time.perf_counter()
+            stage_started = time.perf_counter()
             search_question = await asyncio.to_thread(
                 query_rewriter.standalone_question, question, conversation_history,
             )
-            timings["standalone"] = time.perf_counter() - t
+            timings["standalone"] = time.perf_counter() - stage_started
 
-        # Step 2: wait for retrieval. It can take 30–90 s when embedding retries fire, and
-        # proxies drop a connection silent for 60 s, so a status event goes out every 15 s.
+        # Step 2: search the code.
         logger.info("Stream retrieval start | repo=%s | question=%.80s", repo_id, search_question)
-        task = asyncio.create_task(
-            asyncio.to_thread(retrieve, repo_id, search_question, final_k,
-                              timings=timings)
-        )
-        contexts = None
-        time_left = _RETRIEVAL_TIMEOUT
-        while time_left > 0:
-            done, _ = await asyncio.wait({task}, timeout=min(_KEEPALIVE_INTERVAL, time_left))
-            if done:
-                contexts = task.result()
-                break
-            time_left -= _KEEPALIVE_INTERVAL
-            yield {"type": "status", "content": "Retrieving…"}
-        if contexts is None:
-            task.cancel()
-            raise asyncio.TimeoutError()
+        async for event in _retrieval_events(repo_id, search_question, final_k, contexts, timings):
+            yield event
         logger.info("Stream retrieval done  | repo=%s | chunks=%d", repo_id, len(contexts))
     except asyncio.TimeoutError:
         logger.error("Retrieval timed out after %.0fs for repo %s", _RETRIEVAL_TIMEOUT, repo_id)
@@ -565,10 +559,10 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
     is_deep = is_deep_question(question)
     retrieved = list(contexts)
     if mode == "agent" and not is_overview:
-        t = time.perf_counter()
+        stage_started = time.perf_counter()
         async for event in _agent_events(repo_id, search_question, contexts):
             yield event
-        timings["agent"] = time.perf_counter() - t
+        timings["agent"] = time.perf_counter() - stage_started
     contexts, is_deep = await asyncio.to_thread(
         answer_contexts, repo_id, search_question, retrieved, contexts, is_deep)
 
@@ -586,24 +580,18 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
     # only from the attempt that finished.
     sent: list[str] = []     # every token sent to the client
     answer: list[str] = []   # tokens of the attempt that produced the answer
-    focus = focus_names(search_question)
-    flow = []
-    if is_overview:
-        links = await asyncio.to_thread(part_links, repo_id, contexts)
-        for link in links:
-            focus.append(link["text"])
-        flow = call_flow(links)
-    t_llm = time.perf_counter()
+    focus, flow = await _focus_and_flow(repo_id, search_question, contexts, is_overview)
+    llm_started = time.perf_counter()
     for attempt in range(2):
         answer = []
         try:
             async for token in groq_client.astream_answer(
-                question, contexts, synthesis_mode=is_overview, deep_mode=is_deep,
+                question, contexts, is_overview=is_overview, is_deep=is_deep,
                 conversation_history=conversation_history, repo_map=repo_map,
                 focus=focus, flow=flow,
             ):
                 if not sent:
-                    timings["llm_first_token"] = time.perf_counter() - t_llm
+                    timings["llm_first_token"] = time.perf_counter() - llm_started
                 sent.append(token)
                 answer.append(token)
                 yield {"type": "token", "text": token}
@@ -626,9 +614,9 @@ async def astream_answer_question(repo_id: str, question: str, final_k: int | No
                 yield event
             return
 
-    timings["llm_total"] = time.perf_counter() - t_llm
+    timings["llm_total"] = time.perf_counter() - llm_started
     logger.info("LLM stream done | repo=%s | tokens_streamed=%d", repo_id, len(sent))
-    _log_timings(timings, t_start)
+    _log_timings(timings, started)
 
     # Step 6: corrections that need the full answer text, then done.
     for event in _final_events("".join(answer), "".join(sent), contexts, repo_id, confidence,

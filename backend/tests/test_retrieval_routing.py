@@ -91,7 +91,7 @@ def test_overview_question_calls_the_reranker_once(monkeypatch):
 def test_overview_keeps_documentation_in_the_top_results():
     code = [_chunk(f"f{i}", score=5.0 - i) for i in range(12)]
     readme = _chunk("Intro", path="README.md", chunk_type="documentation", score=9.0)
-    out = query_service._prioritize_chunk_types(code + [readme], 10, overview=True)
+    out = query_service._prioritize_chunk_types(code + [readme], 10, is_overview=True)
     assert readme in out
 
 

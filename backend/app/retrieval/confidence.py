@@ -15,9 +15,9 @@ NOT_IN_SOURCES_PHRASES = (
 )
 
 
-def compute_confidence(contexts: list[RetrievedChunk], synthesis_mode: bool) -> float | None:
+def compute_confidence(contexts: list[RetrievedChunk], is_overview: bool) -> float | None:
     """Max chunk score, or None for overviews, refused questions and unreranked chunks."""
-    if synthesis_mode or not contexts:
+    if is_overview or not contexts:
         return None
     # Without a code chunk the answer step refuses the question
     if not any(c.chunk_type == "code" for c in contexts):

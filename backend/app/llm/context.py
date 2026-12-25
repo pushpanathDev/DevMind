@@ -38,7 +38,7 @@ _SYSTEM_PROMPT = (
     "unused, missing or not handled because of an omitted part.\n"
 )
 
-_SYNTHESIS_PROMPT = (
+_OVERVIEW_PROMPT = (
     "You are DevMind, a senior software engineer giving a new team member a "
     "short orientation to a codebase.\n"
     "You have been given SOURCE blocks that include README sections, "
@@ -115,8 +115,8 @@ def truncation_note(finish_reason: str | None, streamed_text: bool = False) -> s
 def context_sources(contexts: list[RetrievedChunk]) -> list[list[tuple[str, int, int]]]:
     """Citation sources in SOURCE-block order (block n = contexts[n-1])."""
     sources: list[list[tuple[str, int, int]]] = []
-    for c in contexts:
-        sources.append([(c.file_path, c.start_line, c.end_line)])
+    for chunk in contexts:
+        sources.append([(chunk.file_path, chunk.start_line, chunk.end_line)])
     return sources
 
 
@@ -142,56 +142,55 @@ _SUPPORTING_SOURCES = {"stitched", "constant", "agent", "caller"}
 
 def _chunk_budgets(
     views: list[str], headers: list[str], max_chunk_chars: int, max_total_chars: int,
-    order: list[int] | None = None, chosen: set[int] | None = None,
+    order: list[int], chosen: set[int],
 ) -> list[int]:
-    """Characters of code to show per chunk.
+    """Characters of code to show per chunk. Every chunk stays visible.
 
-    Chunks in `chosen` (picked on purpose: named in the question, or code the
-    hits depend on) are sized first, up to _CHOSEN_CHUNK_CHARS each and half the
-    budget in all; each gets at least an equal share, however many they are. The
-    other chunks share the rest equally (at most max_chunk_chars). Space left over is handed out in `order` (default: rank
-    order), up to _TOP_CHUNK_CHARS for ordinary hits. Every chunk stays visible.
+    `chosen` are the chunks picked on purpose: named in the question, or code the hits
+    depend on. `order` is the order in which the chunks get their space.
     """
     overhead = 0
     for header in headers:
         overhead += len(header) + 40     # 40: the END SOURCE line and the line breaks
     available = max_total_chars - overhead
-    chosen = chosen or set()
-    order = list(order) if order is not None else list(range(len(views)))
-    caps = [0] * len(views)
+    sizes = [0] * len(views)
+
+    # 1. The chosen chunks get half of the space, or more if their equal shares need it.
     equal_share = min(max_chunk_chars, available // max(1, len(views)))
     reserved = 0      # what the chosen chunks still to come need for their equal share
     for i in chosen:
         reserved += min(len(views[i]), equal_share)
-    chosen_budget = max(available // 2, reserved)
+    chosen_space = max(available // 2, reserved)
     for i in order:
         if i in chosen:
             reserved -= min(len(views[i]), equal_share)
-            caps[i] = min(len(views[i]), _CHOSEN_CHUNK_CHARS, chosen_budget - reserved)
-            chosen_budget -= caps[i]
-    rest: list[int] = []
+            sizes[i] = min(len(views[i]), _CHOSEN_CHUNK_CHARS, chosen_space - reserved)
+            chosen_space -= sizes[i]
+
+    # 2. The others share the rest equally.
+    others: list[int] = []
     for i in range(len(views)):
         if i not in chosen:
-            rest.append(i)
-    if rest:
+            others.append(i)
+    share = max_chunk_chars
+    if others:
         # At least 300, so every chunk stays visible.
-        share = max(300, min(max_chunk_chars, (available - sum(caps)) // len(rest)))
-        for i in rest:
-            caps[i] = min(len(views[i]), share)
-    else:
-        share = max_chunk_chars
-    spare = available - sum(caps)
+        share = max(300, min(max_chunk_chars, (available - sum(sizes)) // len(others)))
+        for i in others:
+            sizes[i] = min(len(views[i]), share)
+
+    # 3. The left-over space goes to the chunks that were cut, one after the other.
+    left_over = available - sum(sizes)
     for i in order:
-        v = views[i]
-        if spare <= 0:
+        if left_over <= 0:
             break
         limit = _CHOSEN_CHUNK_CHARS if i in chosen else _TOP_CHUNK_CHARS
-        extra = min(len(v), max(share, limit)) - caps[i]
+        extra = min(len(views[i]), max(share, limit)) - sizes[i]
         if extra > 0:
-            take = min(extra, spare)
-            caps[i] += take
-            spare -= take
-    return caps
+            extra = min(extra, left_over)
+            sizes[i] += extra
+            left_over -= extra
+    return sizes
 
 
 def clipped_views(
@@ -206,11 +205,11 @@ def clipped_views(
     A chunk that is cut keeps the lines around the names in `focus`.
     """
     views: list[str] = []
-    for c in contexts:
-        views.append(view(c.code, c.start_line, c.end_line))
+    for chunk in contexts:
+        views.append(view(chunk.code, chunk.start_line, chunk.end_line))
 
-    def group(c: RetrievedChunk) -> int:
-        sources = set(c.sources)
+    def group(chunk: RetrievedChunk) -> int:
+        sources = set(chunk.sources)
         if sources & _PINNED_SOURCES:
             return 0
         if sources & _SUPPORTING_SOURCES:
@@ -219,13 +218,13 @@ def clipped_views(
 
     order = sorted(range(len(contexts)), key=lambda i: (group(contexts[i]), i))
     chosen: set[int] = set()
-    for i, c in enumerate(contexts):
-        if group(c) < 2:
+    for i, chunk in enumerate(contexts):
+        if group(chunk) < 2:
             chosen.add(i)
-    caps = _chunk_budgets(views, headers, max_chunk_chars, max_total_chars, order=order, chosen=chosen)
+    sizes = _chunk_budgets(views, headers, max_chunk_chars, max_total_chars, order, chosen)
     clipped: list[str] = []
-    for c, cap in zip(contexts, caps):
-        clipped.append(clip(c.code, cap, c.start_line, c.end_line, focus))
+    for chunk, size in zip(contexts, sizes):
+        clipped.append(clip(chunk.code, size, chunk.start_line, chunk.end_line, focus))
     return clipped
 
 
@@ -238,9 +237,9 @@ def build_context_block(
     # The header starts with the citation of the whole block, so the model cites files
     # instead of inventing "Context N" references.
     headers: list[str] = []
-    for i, c in enumerate(contexts, start=1):
-        citation = f"[{c.file_path}:{c.start_line}-{c.end_line}]"
-        headers.append(f"=== SOURCE {i}: {citation} ({c.chunk_type} {c.kind} {c.symbol}) ===")
+    for i, chunk in enumerate(contexts, start=1):
+        citation = f"[{chunk.file_path}:{chunk.start_line}-{chunk.end_line}]"
+        headers.append(f"=== SOURCE {i}: {citation} ({chunk.chunk_type} {chunk.kind} {chunk.symbol}) ===")
     codes = clipped_views(contexts, headers, max_chunk_chars, max_total_chars, focus)
     parts: list[str] = []
     total = 0
@@ -278,32 +277,20 @@ _HISTORY_TURN_CHARS = 1_500
 _REPO_MAP_CHARS = 4_000
 
 
-def _build_messages(
-    question: str,
-    contexts: list[RetrievedChunk],
-    synthesis_mode: bool,
-    settings,
-    conversation_history: list[dict] | None = None,
-    deep_mode: bool = False,
-    repo_map: str | None = None,
-    focus: list[str] | None = None,
-    flow: list[dict] | None = None,
-) -> tuple[list[dict], int]:
-    if synthesis_mode or deep_mode:
-        max_chunk = 1200
-        max_total = 16_000
-    else:
-        max_chunk = settings.max_chunk_chars
-        max_total = settings.max_context_chars
+def _system_prompt(contexts: list[RetrievedChunk], is_overview: bool, repo_map: str | None, has_flow: bool) -> str:
+    """The rules for the answer, plus a warning without code and the repo map when they apply."""
+    has_main_code = False
+    for chunk in contexts:
+        if "overview" in chunk.sources and chunk.chunk_type == "code":
+            has_main_code = True
 
-    has_main_code = any("overview" in c.sources and c.chunk_type == "code" for c in contexts)
-    if synthesis_mode:
-        cover = _COVER_DOCS
-        if has_main_code:
-            cover = _COVER_CODE.format(flow=_COVER_FLOW if flow else _COVER_NO_FLOW)
-        system = _SYNTHESIS_PROMPT.format(cover=cover)
-    else:
+    if not is_overview:
         system = _SYSTEM_PROMPT
+    elif has_main_code:
+        cover = _COVER_CODE.format(flow=_COVER_FLOW if has_flow else _COVER_NO_FLOW)
+        system = _OVERVIEW_PROMPT.format(cover=cover)
+    else:
+        system = _OVERVIEW_PROMPT.format(cover=_COVER_DOCS)
 
     if contexts and not has_code(contexts):
         system += (
@@ -314,7 +301,7 @@ def _build_messages(
         )
 
     # The map helps only overviews without the main code; elsewhere the code needs the room.
-    if repo_map and synthesis_mode and not has_main_code:
+    if repo_map and is_overview and not has_main_code:
         system += (
             "\n\n━━━ REPOSITORY MAP ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             "Below is navigation metadata only, not evidence. Do not use files or\n"
@@ -323,8 +310,30 @@ def _build_messages(
             f"{repo_map[:_REPO_MAP_CHARS]}\n"
             "━━━ END REPOSITORY MAP ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
         )
+    return system
 
-    if synthesis_mode:
+
+def _build_messages(
+    question: str,
+    contexts: list[RetrievedChunk],
+    is_overview: bool,
+    settings,
+    conversation_history: list[dict] | None = None,
+    is_deep: bool = False,
+    repo_map: str | None = None,
+    focus: list[str] | None = None,
+    flow: list[dict] | None = None,
+) -> tuple[list[dict], int]:
+    if is_overview or is_deep:
+        max_chunk = 1200
+        max_total = 16_000
+        max_tokens = min(settings.groq_max_tokens * 2, 3072)
+    else:
+        max_chunk = settings.max_chunk_chars
+        max_total = settings.max_context_chars
+        max_tokens = settings.groq_max_tokens
+
+    if is_overview:
         suffix = (
             "Answer in at most about 400 words, using only facts stated in the sources above. "
             "Use markdown headers and bullet points, each bullet with its [file:start-end] citation."
@@ -332,21 +341,20 @@ def _build_messages(
     else:
         suffix = "Answer with inline [file:start-end] citations. Use markdown formatting."
 
-    if synthesis_mode or deep_mode:
-        max_tokens = min(settings.groq_max_tokens * 2, 3072)
-    else:
-        max_tokens = settings.groq_max_tokens
+    system = _system_prompt(contexts, is_overview, repo_map, has_flow=bool(flow))
+    calls = _flow_block(flow) if flow else ""
 
     history: list[dict] = []
+    history_chars = 0
     for turn in conversation_history or []:
-        history.append({"role": turn["role"], "content": turn["content"][:_HISTORY_TURN_CHARS]})
-
-    calls = _flow_block(flow) if flow else ""
+        content = turn["content"][:_HISTORY_TURN_CHARS]
+        history.append({"role": turn["role"], "content": content})
+        history_chars += len(content)
 
     # Whatever the system prompt, history, calls and question leave goes to the code.
     # 100: the labels and line breaks of the user message.
     request_chars = int((_REQUEST_TOKEN_LIMIT - max_tokens - _REQUEST_MARGIN_TOKENS) * _CHARS_PER_TOKEN)
-    used = len(system) + sum(len(t["content"]) for t in history) + len(calls) + len(question) + len(suffix) + 100
+    used = len(system) + history_chars + len(calls) + len(question) + len(suffix) + 100
     max_total = max(2_000, min(max_total, request_chars - used))
     context_block = build_context_block(contexts, max_chunk_chars=max_chunk, max_total_chars=max_total, focus=focus)
 

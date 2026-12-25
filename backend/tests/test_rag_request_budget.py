@@ -26,7 +26,7 @@ def test_deep_question_with_repo_map_and_history_fits():
     history = [{"role": "user", "content": "q" * 300}, {"role": "assistant", "content": "a" * 6000}] * 3
     messages, max_tokens = context._build_messages(
         "How does it work internally?", _chunks(), False, get_settings(),
-        conversation_history=history, deep_mode=True, repo_map="m" * 12_000,
+        conversation_history=history, is_deep=True, repo_map="m" * 12_000,
     )
     assert _request_tokens(messages, max_tokens) <= context._REQUEST_TOKEN_LIMIT
     assert "f0()" in messages[-1]["content"], "the best chunk must still be in the prompt"

@@ -21,7 +21,7 @@ from ..auth import (
 from .. import limits
 from ..config import get_settings
 from ..db import Conversation, Repo, SessionLocal, User
-from ..ingestion import progress as prog
+from ..ingestion import progress
 from ..retrieval import chunk_store
 from ..schemas import (
     ConversationCreate,
@@ -227,8 +227,8 @@ async def stream_repo_status(repo_id: str, current_user: User = Depends(get_curr
                 yield _sse({"error": "not_found"})
                 break
 
-            for step_event in prog.drain(repo_id):
-                yield _sse({"progress": step_event})
+            for event in progress.drain(repo_id):
+                yield _sse({"progress": event})
 
             if repo.status != last_status:
                 yield _sse(repo.to_dict())
@@ -261,10 +261,10 @@ async def stream_query(repo_id: str, payload: QueryRequest, current_user: User =
                 yield line
             return
         try:
-            async for evt in query_service.astream_answer_question(
+            async for event in query_service.astream_answer_question(
                 repo_id, question, final_k=payload.final_k, mode=mode
             ):
-                yield _sse(evt)
+                yield _sse(event)
         except query_service.RepoNotReadyError as exc:
             for line in _error_lines(friendly_error(exc)):
                 yield line
@@ -281,41 +281,41 @@ async def stream_query(repo_id: str, payload: QueryRequest, current_user: User =
 
 
 def _get_conv_or_404(conv_id: str, repo_id: str, current_user: User):
-    conv = conversation_service.get(conv_id)
-    if conv is None or conv.repo_id != repo_id:
+    conversation = conversation_service.get(conv_id)
+    if conversation is None or conversation.repo_id != repo_id:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    if conv.user_id != current_user.id:
+    if conversation.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not your conversation")
-    return conv
+    return conversation
 
 
 @router.post("/repos/{repo_id}/conversations", response_model=ConversationOut, status_code=201, tags=["conversations"])
 def create_conversation(repo_id: str, payload: ConversationCreate, current_user: User = Depends(get_current_user)) -> ConversationOut:
     _get_repo_or_404(repo_id, current_user.id)
     try:
-        conv = conversation_service.create(repo_id, current_user.id, title=payload.title, mode=payload.mode)
+        conversation = conversation_service.create(
+            repo_id, current_user.id, title=payload.title, mode=payload.mode)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    return ConversationOut(**conv.to_dict())
+    return ConversationOut(**conversation.to_dict())
 
 
 @router.get("/repos/{repo_id}/conversations", response_model=list[ConversationOut], tags=["conversations"])
 def list_conversations(repo_id: str, current_user: User = Depends(get_current_user)) -> list[ConversationOut]:
     _get_repo_or_404(repo_id, current_user.id)
-    rows = conversation_service.list_for_repo(repo_id, current_user.id)
     out = []
-    for r in rows:
-        out.append(ConversationOut(**r.to_dict()))
+    for conversation in conversation_service.list_for_repo(repo_id, current_user.id):
+        out.append(ConversationOut(**conversation.to_dict()))
     return out
 
 
 @router.get("/repos/{repo_id}/conversations/{conv_id}", response_model=ConversationWithMessages, tags=["conversations"])
 def get_conversation(repo_id: str, conv_id: str, current_user: User = Depends(get_current_user)) -> ConversationWithMessages:
-    conv = _get_conv_or_404(conv_id, repo_id, current_user)
-    msgs = []
-    for m in conv.messages:
-        msgs.append(ConvMessageOut(**m.to_dict()))
-    return ConversationWithMessages(**conv.to_dict(), messages=msgs)
+    conversation = _get_conv_or_404(conv_id, repo_id, current_user)
+    messages = []
+    for message in conversation.messages:
+        messages.append(ConvMessageOut(**message.to_dict()))
+    return ConversationWithMessages(**conversation.to_dict(), messages=messages)
 
 
 @router.patch("/repos/{repo_id}/conversations/{conv_id}/title", response_model=ConversationOut, tags=["conversations"])
@@ -342,6 +342,22 @@ def delete_conversation(repo_id: str, conv_id: str, current_user: User = Depends
     conversation_service.delete(conv_id)
 
 
+async def _save_question(conv_id: str, question: str, retry: bool) -> list[dict]:
+    """Save the question, unless a retry found it already saved; return the messages before it."""
+    saved = False
+    if retry:
+        saved = await asyncio.to_thread(conversation_service.prepare_retry, conv_id, question)
+    if not saved:
+        # Saved first, so the question shows in the sidebar even if the LLM fails.
+        await asyncio.to_thread(conversation_service.add_message, conv_id, "user", question)
+
+    history = await asyncio.to_thread(conversation_service.get_history, conv_id, 3)
+    # Drop the question itself: it is the prompt, not history.
+    if history and history[-1]["role"] == "user":
+        history = history[:-1]
+    return history
+
+
 @router.post("/repos/{repo_id}/conversations/{conv_id}/query/stream", tags=["conversations"])
 async def stream_conversation_query(
     repo_id: str,
@@ -350,24 +366,13 @@ async def stream_conversation_query(
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     """Stream an answer inside a conversation; both turns are saved."""
-    conv = _get_conv_or_404(conv_id, repo_id, current_user)
+    conversation = _get_conv_or_404(conv_id, repo_id, current_user)
     question = _clean_question(payload)
-    mode = payload.mode or conv.mode
+    mode = payload.mode or conversation.mode
     limit_error = _question_limit_error(current_user.id, mode)
-
-    history = None
+    history = []
     if not limit_error:
-        saved = False
-        if payload.retry:
-            saved = await asyncio.to_thread(conversation_service.prepare_retry, conv_id, question)
-        if not saved:
-            # Saved first, so the question shows in the sidebar even if the LLM fails.
-            await asyncio.to_thread(conversation_service.add_message, conv_id, "user", question)
-
-        history = await asyncio.to_thread(conversation_service.get_history, conv_id, 3)
-        # Drop the question itself: it is the prompt, not history.
-        if history and history[-1]["role"] == "user":
-            history = history[:-1]
+        history = await _save_question(conv_id, question, payload.retry)
 
     async def generate():
         if limit_error:
@@ -400,40 +405,38 @@ async def stream_conversation_query(
             assistant_saved = True
 
         try:
-            async for evt in query_service.astream_answer_question(
+            async for event in query_service.astream_answer_question(
                 repo_id, question,
                 final_k=payload.final_k,
                 conversation_history=history or None,
                 mode=mode,
             ):
-                if evt["type"] == "meta":
-                    citations = evt.get("citations", [])
-                    contexts = evt.get("contexts", [])
-                    confidence = evt.get("confidence")
-                elif evt["type"] == "agent_step":
-                    step_count = evt["number"]
-                elif evt["type"] == "meta_update":
-                    confidence = evt.get("confidence")
-                elif evt["type"] == "token":
-                    full_answer.append(evt.get("text", ""))
-                elif evt["type"] == "replace":
+                if event["type"] == "meta":
+                    citations = event.get("citations", [])
+                    contexts = event.get("contexts", [])
+                    confidence = event.get("confidence")
+                elif event["type"] == "agent_step":
+                    step_count = event["number"]
+                elif event["type"] == "meta_update":
+                    confidence = event.get("confidence")
+                elif event["type"] == "token":
+                    full_answer.append(event.get("text", ""))
+                elif event["type"] == "replace":
                     # Same answer with citations fixed: save this version.
-                    full_answer[:] = [evt.get("text", "")]
-                elif evt["type"] == "done":
+                    full_answer[:] = [event.get("text", "")]
+                elif event["type"] == "done":
                     # Save before the client sees "done", so a refresh finds the contexts.
                     await save_assistant()
-                yield _sse(evt)
+                yield _sse(event)
         except query_service.RepoNotReadyError as exc:
             await save_assistant()
             for line in _error_lines(friendly_error(exc)):
                 yield line
-            return
         except Exception as exc:
             logger.error("Conversation query stream failed | conv=%s: %s", conv_id, exc, exc_info=True)
             await save_assistant()
             for line in _error_lines(friendly_error(exc)):
                 yield line
-            return
         finally:
             # The browser leaving cancels this generator: keep the partial answer.
             await save_assistant()

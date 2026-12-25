@@ -195,8 +195,8 @@ async def astream_answer(
     question: str,
     contexts: list[RetrievedChunk],
     *,
-    synthesis_mode: bool = False,
-    deep_mode: bool = False,
+    is_overview: bool = False,
+    is_deep: bool = False,
     conversation_history: list[dict] | None = None,
     repo_map: str | None = None,
     focus: list[str] | None = None,
@@ -209,13 +209,13 @@ async def astream_answer(
     if not settings.groq_key_list:
         yield "GROQ_API_KEY is not configured."
         return
-    if not _has_sufficient_context(contexts, synthesis_mode):
+    if not _has_sufficient_context(contexts, is_overview):
         yield _INSUFFICIENT_CONTEXT_MESSAGE
         return
 
     messages, max_tokens = _build_messages(
-        question, contexts, synthesis_mode, settings,
-        conversation_history, deep_mode=deep_mode, repo_map=repo_map, focus=focus, flow=flow,
+        question, contexts, is_overview, settings,
+        conversation_history, is_deep=is_deep, repo_map=repo_map, focus=focus, flow=flow,
     )
     model = settings.groq_model
     pool = get_pool()

@@ -263,15 +263,45 @@ def _constant_definitions(records: list[dict]) -> dict[str, list[dict]]:
     return defs
 
 
+def _used_constants(code: str) -> list[str]:
+    """The constants that the code uses but does not assign itself, in the order of use."""
+    assigned = set()
+    for match in _CONSTANT_DEF_RE.finditer(code):
+        assigned.add(match.group(1))
+    names = []
+    for name in _CONSTANT_USE_RE.findall(code):
+        if name not in assigned and name not in names:
+            names.append(name)
+    return names
+
+
+def _constant_record(name: str, file_path: str, defs: dict[str, list[dict]]) -> dict | None:
+    """The chunk that assigns the constant: the one in this file, or the only one of the repo."""
+    records = defs.get(name, [])
+    for record in records:
+        if record["file_path"] == file_path:
+            return record
+    if len(records) == 1:
+        return records[0]
+    return None
+
+
+def _missing_constants(code: str, file_path: str, defs: dict[str, list[dict]], known_ids: set[str]) -> list[dict]:
+    """The chunks that assign the constants used by the code, without those already in the results."""
+    missing = []
+    for name in _used_constants(code):
+        record = _constant_record(name, file_path, defs)
+        if record and record["id"] not in known_ids and record not in missing:
+            missing.append(record)
+    return missing
+
+
 def add_used_constants(repo_id: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
     """Append the constant definitions the top chunks use, directly or through a same-file helper."""
     records = symbol_lookup._load_records(repo_id)
     defs = _constant_definitions(records)
     if not defs:
         return chunks
-    have = set()
-    for chunk in chunks:
-        have.add(chunk.id)
     functions_by_file: dict[str, list[dict]] = {}
     for record in records:
         symbol = record.get("symbol") or ""
@@ -279,66 +309,46 @@ def add_used_constants(repo_id: str, chunks: list[RetrievedChunk]) -> list[Retri
         if is_code and record.get("start_line", 0) > 0 and not symbol.startswith("<module>"):
             functions_by_file.setdefault(record["file_path"], []).append(record)
 
-    def definition(name: str, file_path: str) -> dict | None:
-        candidates = defs.get(name) or []
-        for record in candidates:
-            if record["file_path"] == file_path:
-                return record
-        return candidates[0] if len(candidates) == 1 else None
-
-    def used(code: str) -> list[str]:
-        assigned = set()
-        for match in _CONSTANT_DEF_RE.finditer(code):
-            assigned.add(match.group(1))
-        names = []
-        for n in dict.fromkeys(_CONSTANT_USE_RE.findall(code)):
-            if n not in assigned:
-                names.append(n)
-        return names
-
-    floor = min((chunk.score for chunk in chunks), default=0.0)
-    added: list[RetrievedChunk] = []
-    constants = helpers = 0
-
-    def add(record: dict) -> None:
-        added.append(RetrievedChunk.from_record(record, score=floor - 0.01, source="constant"))
-        have.add(record["id"])
-
+    known_ids = set()
     code_chunks = []
     for chunk in chunks:
+        known_ids.add(chunk.id)
         if chunk.chunk_type == "code":
             code_chunks.append(chunk)
+    lowest_score = min((chunk.score for chunk in chunks), default=0.0)
+    added: list[RetrievedChunk] = []
+    constant_count = 0
+    helper_count = 0
+
+    def add(record: dict) -> None:
+        added.append(RetrievedChunk.from_record(record, score=lowest_score - 0.01, source="constant"))
+        known_ids.add(record["id"])
+
     for chunk in code_chunks[:_CONSTANT_SCAN_TOP]:
-        for name in used(chunk.code):
-            record = definition(name, chunk.file_path)
-            if record and record["id"] not in have and constants < _MAX_CONSTANT_CHUNKS:
+        # 1. The constants that the chunk uses itself.
+        for record in _missing_constants(chunk.code, chunk.file_path, defs, known_ids):
+            if constant_count < _MAX_CONSTANT_CHUNKS:
                 add(record)
-                constants += 1
-        own = bare_name(chunk.symbol)
-        called = set()
-        for n in _CALL_NAME_RE.findall(chunk.code):
-            if n != own:
-                called.add(n)
+                constant_count += 1
+
+        # 2. The functions of the same file that it calls, each with the first constant it uses.
+        called = set(_CALL_NAME_RE.findall(chunk.code))
+        called.discard(bare_name(chunk.symbol))      # its own name is in the def line
         for helper in functions_by_file.get(chunk.file_path, []):
-            if helpers >= _MAX_HELPER_CHUNKS or constants >= _MAX_CONSTANT_CHUNKS:
+            if helper_count >= _MAX_HELPER_CHUNKS or constant_count >= _MAX_CONSTANT_CHUNKS:
                 break
-            name = bare_name(helper["symbol"])
-            if name not in called or helper["id"] in have:
+            if bare_name(helper["symbol"]) not in called or helper["id"] in known_ids:
                 continue
-            found = []
-            for n in used(helper.get("code") or ""):
-                d = definition(n, chunk.file_path)
-                if d and d["id"] not in have:
-                    found.append(d)
-            if found:
+            missing = _missing_constants(helper.get("code") or "", chunk.file_path, defs, known_ids)
+            if missing:
                 add(helper)
-                helpers += 1
-                add(found[0])
-                constants += 1
+                helper_count += 1
+                add(missing[0])
+                constant_count += 1
     if added:
         added_symbols = []
-        for a in added:
-            added_symbols.append(a.symbol)
+        for chunk in added:
+            added_symbols.append(chunk.symbol)
         logger.debug("Added %d constant/helper chunk(s): %s", len(added), added_symbols)
     return chunks + added
 

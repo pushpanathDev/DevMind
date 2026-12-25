@@ -52,7 +52,7 @@ def stream(monkeypatch):
     answers = []
 
     async def fake_answer(question, contexts, **options):
-        answers.append({"contexts": list(contexts), "deep": options["deep_mode"]})
+        answers.append({"contexts": list(contexts), "deep": options["is_deep"]})
         yield "text"
 
     monkeypatch.setattr(query_service, "retrieve", lambda *a, **k: [FIRST])

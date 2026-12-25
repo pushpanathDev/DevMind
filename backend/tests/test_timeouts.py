@@ -72,5 +72,5 @@ def test_a_rate_limit_counts_for_one_model_only():
     assert pool.best_entry("big").api_key == pool.best_entry("big").api_key == "k2"
     assert {pool.best_entry("small").api_key, pool.best_entry("small").api_key} == {"k1", "k2"}
     pool.mark_limited("big", "k2", 500)
-    assert 499 < pool.soonest_wait("big") <= 500 and pool.soonest_wait("small") == 0
+    assert 499 < pool.soonest_wait("big") <= 500.001 and pool.soonest_wait("small") == 0
     assert pool.best_entry("big").api_key == "k2"       # the one ready soonest

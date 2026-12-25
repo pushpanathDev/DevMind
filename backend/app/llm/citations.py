@@ -37,7 +37,7 @@ _PROSE_SOURCE_RE = re.compile(
 _CODE_CITE_RE = re.compile(r"`+\s*\[?(" + _FILE_PATTERN + r":\d+(?:\s*[-–]\s*\d+)?)\]?\s*`+")
 # Markers the model invents. Seen so far: 【5†L1177-L1185】 【2†source】 【Source 2】
 # 【3:1-22】 【1:~600-610】 【[f:a-b]】 【f:a-b】 【[f:a-b]:c-d】 [source 1: f:a-b]
-# [source 3:c-d] [[f:a-b]†c-d] [[f:a-b]:c-d] [3:c-d]. Each is resolved by fix_citations.resolve.
+# [source 3:c-d] [[f:a-b]†c-d] [[f:a-b]:c-d] [3:c-d]. Each is resolved by _resolve_marker.
 _FULLWIDTH_MARK_RE = re.compile(r"(\s*)【([^】]{1,200})】")
 _DOUBLE_MARK_RE = re.compile(r"(\s*)\[(\[[^\[\]]+\][^\[\]]{0,40})\]")
 _SOURCE_MARK_RE = re.compile(r"(\s*)\[(\s*source\s*\d+(?![\d/])[^\[\]]{0,80})\]", re.I)
@@ -77,69 +77,86 @@ def _cite(candidates: list[Source], first: int | None = None, last: int | None =
     return f"[{path}:{first}-{min(last, end)}]"
 
 
+def _source(number: str, sources: list[list[Source]]) -> list[Source]:
+    """The locations of source `number` (the first is 1), or [] if there is no such source."""
+    index = int(number) - 1
+    if 0 <= index < len(sources):
+        return sources[index]
+    return []
+
+
+def _resolve_marker(marker: str, sources: list[list[Source]]) -> str:
+    """The text inside a marker -> [file:start-end], or "" when it points at nothing."""
+    location = _MARK_LOCATION_RE.search(marker)
+    if location:
+        path = location.group(1)
+        start = int(location.group(2))
+        end = int(location.group(3))
+        lines = _MARK_LINES_RE.search(marker[location.end():])
+        if lines and start <= int(lines.group(1)) <= end:      # [f:a-b]:c-d: the lines c-d
+            first = int(lines.group(1))
+            last = max(int(lines.group(2) or first), first)
+            return f"[{path}:{first}-{min(last, end)}]"
+        return f"[{path}:{start}-{end}]"
+
+    number = _MARK_NUMBER_RE.match(marker)
+    if not number:
+        return ""
+    candidates = _source(number.group(1), sources)
+    if not candidates:
+        return ""
+    lines = _MARK_LINES_RE.search(marker[number.end():])
+    if lines:
+        return _cite(candidates, int(lines.group(1)), int(lines.group(2) or lines.group(1)))
+    return _cite(candidates)
+
+
+def _file_with_lines(first: int, last: int, sources: list[list[Source]]) -> str:
+    """The file of the source with exactly these lines, else of one that holds the first line, else ""."""
+    holds_first = ""
+    for candidates in sources:
+        for path, start, end in candidates:
+            if (start, end) == (first, last):
+                return path
+            if not holds_first and start <= first <= end:
+                holds_first = path
+    return holds_first
+
+
 def fix_citations(text: str, sources: list[list[Source]]) -> str:
+    """Rewrite every marker outside code as [file:start-end]."""
     text = text.translate(_NORMALIZE)
 
-    def lookup(n: str) -> list[Source] | None:
-        i = int(n) - 1
-        return sources[i] if 0 <= i < len(sources) and sources[i] else None
+    # The functions that re.sub calls: each gets a match and returns its new text.
+    def marker(match: re.Match) -> str:
+        cite = _resolve_marker(match.group(2), sources)
+        return f"{match.group(1)}{cite}" if cite else ""
 
-    def resolve(inner: str) -> str:
-        """A marker's text -> [file:start-end], or "" when it points at nothing."""
-        loc = _MARK_LOCATION_RE.search(inner)
-        if loc:
-            path, a, b = loc.group(1), int(loc.group(2)), int(loc.group(3))
-            lines = _MARK_LINES_RE.search(inner[loc.end():])
-            if lines and a <= int(lines.group(1)) <= b:
-                x = int(lines.group(1))
-                y = max(int(lines.group(2) or x), x)
-                return f"[{path}:{x}-{min(y, b)}]"
-            return f"[{path}:{a}-{b}]"
-        num = _MARK_NUMBER_RE.match(inner)
-        candidates = lookup(num.group(1)) if num else None
-        if not candidates:
-            return ""
-        lines = _MARK_LINES_RE.search(inner[num.end():])
-        if lines:
-            return _cite(candidates, int(lines.group(1)), int(lines.group(2) or lines.group(1)))
-        return _cite(candidates)
+    def context(match: re.Match) -> str:
+        candidates = _source(match.group(2), sources)
+        return f"{match.group(1)}{_cite(candidates)}" if candidates else ""
 
-    def marker(m: re.Match) -> str:
-        cite = resolve(m.group(2))
-        return f"{m.group(1)}{cite}" if cite else ""
-
-    def context(m: re.Match) -> str:
-        candidates = lookup(m.group(2))
-        return f"{m.group(1)}{_cite(candidates)}" if candidates else ""
-
-    def prose_source(m: re.Match) -> str:
+    def prose_source(match: re.Match) -> str:
         cites = []
-        for n in re.findall(r"\d+", m.group(0)):
-            candidates = lookup(n)
+        for number in re.findall(r"\d+", match.group(0)):
+            candidates = _source(number, sources)
             if not candidates:
-                return m.group(0)
+                return match.group(0)
             cites.append(_cite(candidates))
         return " ".join(cites)
 
-    flat = []
-    for group in sources:
-        for s in group:
-            flat.append(s)
-
-    def symbol_cite(m: re.Match) -> str:
-        # [StateGraph.compile:1177-1236] -> the source file with those lines.
-        name, a, b = m.group(1), int(m.group(2)), int(m.group(3))
-        if re.fullmatch(FILE_LOCATION_PATTERN, f"{name}:{a}-{b}"):
-            return m.group(0)
-        for path, start, end in flat:
-            if (start, end) == (a, b):
-                return f"[{path}:{a}-{b}]"
-        for path, start, end in flat:
-            if start <= a <= end:
-                return f"[{path}:{a}-{b}]"
-        return m.group(0)
+    def symbol_cite(match: re.Match) -> str:
+        """[StateGraph.compile:1177-1236] -> the source file with those lines."""
+        if re.fullmatch(FILE_LOCATION_PATTERN, match.group(0)[1:-1]):
+            return match.group(0)
+        first = int(match.group(2))
+        last = int(match.group(3))
+        path = _file_with_lines(first, last, sources)
+        return f"[{path}:{first}-{last}]" if path else match.group(0)
 
     def fix_marks(part: str) -> str:
+        # The order matters: whole markers first. A later pattern would match only
+        # a piece of them, like "source 3" in "[source 3: f:a-b]".
         part = _FULLWIDTH_MARK_RE.sub(marker, part)
         for _ in range(3):            # [[[f:a-b]]] loses one bracket pair per pass
             part = _DOUBLE_MARK_RE.sub(marker, part)
@@ -151,15 +168,15 @@ def fix_citations(text: str, sources: list[list[Source]]) -> str:
         return _SYMBOL_CITE_RE.sub(symbol_cite, part)
 
     def fix_line(line: str) -> str:
-        line = _MD_LINK_CITE_RE.sub(lambda m: f"[{m.group(1)}:{m.group(2)}-{m.group(3)}]", line)
+        line = _MD_LINK_CITE_RE.sub(r"[\1:\2-\3]", line)
         line = _MARK_TICKS_RE.sub(r"\1\2", line)
         parts = _INLINE_CODE_RE.split(line)
         for i in range(0, len(parts), 2):      # the odd parts are inline code
             parts[i] = fix_marks(parts[i])
         for i in range(1, len(parts), 2):
-            m = _CODE_CITE_RE.fullmatch(parts[i])
-            if m:                              # only a citation: no code
-                parts[i] = f"[{m.group(1)}]"
+            match = _CODE_CITE_RE.fullmatch(parts[i])
+            if match:                          # only a citation: no code
+                parts[i] = f"[{match.group(1)}]"
         return "".join(parts)
 
     return _change_prose(text, fix_line)
@@ -276,33 +293,50 @@ def _fit_range(shown: list[tuple[int, int]], first: int, last: int) -> tuple[int
     return min(shown, key=distance)
 
 
+def _signature_end(lines: list[tuple[int | None, str]]) -> int | None:
+    """Index of the line that ends the signature, or None if lines were left out before it."""
+    depth = 0      # open brackets
+    for i, (number, text) in enumerate(lines):
+        if number is None:
+            return None
+        depth += text.count("(") + text.count("[") - text.count(")") - text.count("]")
+        if depth <= 0 and text.rstrip().endswith((":", "{")):
+            return i
+    return len(lines) - 1
+
+
+def _docstring_end(lines: list[tuple[int | None, str]], start: int) -> int | None:
+    """Number of the last line of the docstring at index start, or None without one or if its end is not shown."""
+    if start >= len(lines) or lines[start][0] is None:
+        return None
+    number, text = lines[start]
+    opener = text.strip()[:3]
+    if opener == "/**":
+        closer = "*/"
+    elif opener in ('"""', "'''"):
+        closer = opener
+    else:
+        return None
+    if closer in text.strip()[3:]:
+        return number
+    for number, text in lines[start + 1:]:
+        if number is None:
+            return None
+        if closer in text:
+            return number
+    return None
+
+
 def _head_end(part) -> int:
     """The last line of the signature and docstring of a code part; its first line if they are not shown."""
     lines = number_lines(part.code, part.start_line, part.end_line)
-    depth = 0
-    i = 0
-    while i < len(lines):
-        number, text = lines[i]
-        if number is None:
-            return part.start_line
-        depth += text.count("(") + text.count("[") - text.count(")") - text.count("]")
-        i += 1
-        if depth <= 0 and text.rstrip().endswith((":", "{")):
-            break
-    if i >= len(lines) or lines[i][0] is None:
-        return lines[i - 1][0]
-    opener = lines[i][1].strip()[:3]
-    if opener not in ('"""', "'''") and not opener.startswith("/**"):
-        return lines[i - 1][0]
-    closer = "*/" if opener.startswith("/**") else opener
-    if closer in lines[i][1].strip()[3:]:
-        return lines[i][0]
-    for j in range(i + 1, len(lines)):
-        if lines[j][0] is None:
-            break
-        if closer in lines[j][1]:
-            return lines[j][0]
-    return lines[i - 1][0]
+    signature_end = _signature_end(lines)
+    if signature_end is None:
+        return part.start_line
+    docstring_end = _docstring_end(lines, signature_end + 1)
+    if docstring_end is not None:
+        return docstring_end
+    return lines[signature_end][0]
 
 
 def widen_part_citations(text: str, parts: list) -> str:
