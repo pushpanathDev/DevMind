@@ -68,6 +68,7 @@ def _compact_lines(lines: list[tuple[int | None, str]]) -> list[tuple[int | None
 
 def compact(code: str) -> str:
     """Collapse docstrings of 4+ lines to their first line and a short marker."""
+    # end 0: no line gets a number
     return "\n".join(text for _, text in _compact_lines(number_lines(code, 1, 0)))
 
 
@@ -152,7 +153,7 @@ def _keep_ends(lines: list[str], max_chars: int) -> set[int]:
 def clip(code: str, max_chars: int, start: int = 1, end: int = 0, focus: list[str] | None = None) -> str:
     """Compact `code` and fit it in `max_chars`, with the line numbers of the file.
 
-    start and end are the lines of the chunk; without them no numbers are shown. Lines that
+    start and end are the lines of the chunk; with end 0 no line gets a number. Lines that
     contain a name in `focus`, and the lines around them, are kept before the rest.
     """
     lines = _compact_lines(number_lines(code, start, end))

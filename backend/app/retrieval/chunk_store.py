@@ -13,7 +13,7 @@ import threading
 from sqlalchemy import delete, select
 
 from ..db import ChunkRow, SessionLocal
-from ..domain import Chunk, RetrievedChunk
+from ..domain import Chunk, RetrievedChunk, symbol_base
 from ..ingestion.chunker import _DOC_LANGUAGES
 
 # Render free has 512 MB: keep records and BM25 for at most this many repos.
@@ -77,7 +77,7 @@ def list_files(repo_id: str) -> list[dict]:
         for path, language, symbol, kind in session.execute(stmt):
             file_classes = classes.setdefault(path, [])
             file_functions = functions.setdefault(path, [])
-            name = symbol.split(":")[0]
+            name = symbol_base(symbol)
             # Skip headings, members ("Class.method"), "<module>" and plain windows ("L1-60").
             if language in _DOC_LANGUAGES or "." in name or name.startswith("<") or _WINDOW_RE.fullmatch(name):
                 continue

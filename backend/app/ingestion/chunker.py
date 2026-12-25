@@ -15,7 +15,7 @@ import logging
 import re
 
 from ..config import get_settings
-from ..domain import Chunk
+from ..domain import Chunk, symbol_base
 from .walker import SourceFile, read_text
 
 logger = logging.getLogger("devmind.chunker")
@@ -200,26 +200,32 @@ def _node_name(node, language: str) -> str | None:
     return None
 
 
-def _make_chunk(node, source: bytes, source_file: SourceFile, repo_id: str, symbol: str) -> Chunk:
-    start_line = node.start_point[0] + 1
-    end_line = node.end_point[0] + 1
-    code = source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
-    if node.type == "decorated_definition":
-        inner = _inner_def(node)
-        kind = _KIND.get(inner.type, "block") if inner is not None else "block"
-    else:
-        kind = _KIND.get(node.type, "block")
+def _make_chunk(
+    source_file: SourceFile, repo_id: str, start: int, end: int, symbol: str, kind: str, code: str,
+) -> Chunk:
     return Chunk(
-        id=_chunk_id(repo_id, source_file.rel_path, start_line, end_line, symbol),
+        id=_chunk_id(repo_id, source_file.rel_path, start, end, symbol),
         repo_id=repo_id,
         file_path=source_file.rel_path,
-        start_line=start_line,
-        end_line=end_line,
+        start_line=start,
+        end_line=end,
         language=source_file.language,
         symbol=symbol,
         kind=kind,
         code=code,
     )
+
+
+def _definition_chunk(node, source: bytes, source_file: SourceFile, repo_id: str, symbol: str) -> Chunk:
+    """A whole function or class as one chunk."""
+    code = source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+    definition = node
+    if node.type == "decorated_definition":
+        definition = _inner_def(node)
+    kind = "block"
+    if definition is not None:
+        kind = _KIND.get(definition.type, "block")
+    return _make_chunk(source_file, repo_id, node.start_point[0] + 1, node.end_point[0] + 1, symbol, kind, code)
 
 
 def _window_split(
@@ -243,19 +249,7 @@ def _window_split(
         symbol = f"L{start_line}-{end_line}"
         if symbol_prefix:
             symbol = f"{symbol_prefix}:{start_line}-{end_line}"
-        chunks.append(
-            Chunk(
-                id=_chunk_id(repo_id, source_file.rel_path, start_line, end_line, symbol),
-                repo_id=repo_id,
-                file_path=source_file.rel_path,
-                start_line=start_line,
-                end_line=end_line,
-                language=source_file.language,
-                symbol=symbol,
-                kind="block",
-                code=code,
-            )
-        )
+        chunks.append(_make_chunk(source_file, repo_id, start_line, end_line, symbol, "block", code))
         if i + size >= len(lines):
             break
     return chunks
@@ -300,30 +294,25 @@ def _class_header_chunk(node, source: bytes, source_file: SourceFile, repo_id: s
     header = "\n".join(lines[start_line - 1 : header_end])
 
     method_lines = []
-    for m in methods:
-        target = _inner_def(m) if m.type == "decorated_definition" else m
-        first = lines[(target or m).start_point[0]].strip()[:_SIGNATURE_CHARS]
-        method_lines.append(f"#   L{m.start_point[0] + 1}: {first}")
+    for method in methods:
+        definition = method
+        if method.type == "decorated_definition":
+            definition = _inner_def(method) or method
+        signature = lines[definition.start_point[0]].strip()[:_SIGNATURE_CHARS]
+        method_lines.append(f"#   L{method.start_point[0] + 1}: {signature}")
     code = (
         f"{header}\n\n# class {symbol} spans lines {start_line}-{end_line} "
         f"({len(methods)} methods):\n" + "\n".join(method_lines)
     )
-    return Chunk(
-        id=_chunk_id(repo_id, source_file.rel_path, start_line, header_end, symbol),
-        repo_id=repo_id,
-        file_path=source_file.rel_path,
-        start_line=start_line,
-        end_line=max(start_line, header_end),
-        language=source_file.language,
-        symbol=symbol,
-        kind="class",
-        code=code,
-    )
+    chunk = _make_chunk(source_file, repo_id, start_line, header_end, symbol, "class", code)
+    # header_end is before start_line when the first method is on the line of the class.
+    chunk.end_line = max(start_line, header_end)
+    return chunk
 
 
 def _collect(
-    node, source: bytes, source_file: SourceFile, repo_id: str, parent: str | None = None,
-    spans: list[tuple[int, int, str]] | None = None,
+    node, source: bytes, source_file: SourceFile, repo_id: str, parent: str | None,
+    spans: list[tuple[int, int, str]],
 ) -> list[Chunk]:
     """Chunk definitions under `node`. Nested symbols are named Parent.child.
 
@@ -335,43 +324,36 @@ def _collect(
     chunks: list[Chunk] = []
 
     for child in node.named_children:
-        if child.type in def_types:
-            name = _node_name(child, source_file.language)
-            # Skip anonymous function expressions / arrows (noise).
-            if name is None and child.type in {"arrow_function", "function_expression"}:
-                continue
-            name = name or "<anonymous>"
-            symbol = f"{parent}.{name}" if parent else name
+        if child.type not in def_types:
+            chunks.extend(_collect(child, source, source_file, repo_id, parent, spans))
+            continue
 
-            n_lines = child.end_point[0] - child.start_point[0] + 1
-            if n_lines <= settings.max_chunk_lines:
-                chunks.append(_make_chunk(child, source, source_file, repo_id, symbol))
-            else:
-                if _is_class(child):
-                    chunks.append(_class_header_chunk(child, source, source_file, repo_id, symbol))
-                # Recurse from the wrapped definition, not the decorator wrapper:
-                # otherwise the inner def is seen again and named "f.f".
-                target = _inner_def(child) if child.type == "decorated_definition" else child
-                nested = _collect(target or child, source, source_file, repo_id, parent=symbol, spans=spans)
-                if nested:
-                    chunks.extend(nested)
-                    if spans is not None:
-                        spans.append((child.start_point[0] + 1, child.end_point[0] + 1, symbol))
-                else:
-                    code = source[child.start_byte : child.end_byte].decode(
-                        "utf-8", errors="replace"
-                    )
-                    chunks.extend(
-                        _window_split(
-                            code.split("\n"),
-                            child.start_point[0] + 1,
-                            source_file,
-                            repo_id,
-                            symbol,
-                        )
-                    )
+        name = _node_name(child, source_file.language)
+        if name is None and child.type in {"arrow_function", "function_expression"}:
+            continue     # a function without a name is noise
+        name = name or "<anonymous>"
+        symbol = f"{parent}.{name}" if parent else name
+        start_line = child.start_point[0] + 1
+        end_line = child.end_point[0] + 1
+
+        if end_line - start_line + 1 <= settings.max_chunk_lines:
+            chunks.append(_definition_chunk(child, source, source_file, repo_id, symbol))
+            continue
+
+        if _is_class(child):
+            chunks.append(_class_header_chunk(child, source, source_file, repo_id, symbol))
+        # Go on from the wrapped definition, not the decorator wrapper:
+        # otherwise the inner def is seen again and named "f.f".
+        definition = child
+        if child.type == "decorated_definition":
+            definition = _inner_def(child) or child
+        nested = _collect(definition, source, source_file, repo_id, symbol, spans)
+        if nested:
+            chunks.extend(nested)
+            spans.append((start_line, end_line, symbol))
         else:
-            chunks.extend(_collect(child, source, source_file, repo_id, parent=parent, spans=spans))
+            code = source[child.start_byte : child.end_byte].decode("utf-8", errors="replace")
+            chunks.extend(_window_split(code.split("\n"), start_line, source_file, repo_id, symbol))
 
     return chunks
 
@@ -500,54 +482,69 @@ def _module_chunks(numbers: list[int], lines: list[str], source_file: SourceFile
     return found
 
 
+def _body_lines(own_lines: set[int], lines: list[str], chunks: list[Chunk]) -> list[tuple[int, str]]:
+    """(line number, text) for a definition; code with its own chunk becomes one placeholder line."""
+    inner_lines = set()
+    for chunk in chunks:
+        inner_lines.update(range(chunk.start_line, chunk.end_line + 1))
+
+    def is_own_comment(number: int) -> bool:
+        return lines[number - 1].strip().startswith(("#", "//")) and number not in inner_lines
+
+    found: list[tuple[int, str]] = []
+    number = min(own_lines)
+    last = max(own_lines)
+    while number <= last:
+        line = lines[number - 1]
+        if number in own_lines or not line.strip() or is_own_comment(number):
+            found.append((number, line))
+            number += 1
+            continue
+
+        # Not an own line: skip to the end of this inner definition.
+        name = "nested code"
+        end = number
+        for chunk in chunks:
+            if chunk.start_line <= number <= chunk.end_line:
+                name = symbol_base(chunk.symbol)
+                end = chunk.end_line
+                break
+        for following in range(end + 1, last + 1):
+            if following in own_lines or not lines[following - 1].strip() or is_own_comment(following):
+                break
+            end = following
+        indent = line[:len(line) - len(line.lstrip())]
+        found.append((number, f"{indent}... [lines {number}-{end}: {name}, indexed separately]"))
+        number = end + 1
+    return found
+
+
 def _body_chunks(
     symbol: str, own_lines: set[int], lines: list[str], chunks: list[Chunk],
     source_file: SourceFile, repo_id: str,
 ) -> list[Chunk]:
-    """The definition's own lines in order; inner definitions become one-line placeholders."""
+    """The definition's own lines in windows; inner definitions are one-line placeholders."""
     settings = get_settings()
-    inner_lines = set()
-    for chunk in chunks:
-        inner_lines.update(range(chunk.start_line, chunk.end_line + 1))
-    entries: list[tuple[int, str]] = []
-    n = min(own_lines)
-    last = max(own_lines)
-    while n <= last:
-        text = lines[n - 1].strip()
-        is_own_comment = text.startswith(("#", "//")) and n not in inner_lines
-        if n in own_lines or not text or is_own_comment:
-            entries.append((n, lines[n - 1]))
-            n += 1
-            continue
-        inner = next((c for c in chunks if c.start_line <= n <= c.end_line), None)
-        end = inner.end_line if inner else n
-        while end + 1 <= last and end + 1 not in own_lines and lines[end].strip():
-            if lines[end].strip().startswith(("#", "//")) and end + 1 not in inner_lines:
-                break   # the definition's own comment, kept as text
-            end += 1
-        indent = lines[n - 1][: len(lines[n - 1]) - len(lines[n - 1].lstrip())]
-        name = inner.symbol.split(":")[0] if inner else "nested code"
-        entries.append((n, f"{indent}... [lines {n}-{end}: {name}, indexed separately]"))
-        n = end + 1
-
+    body = _body_lines(own_lines, lines, chunks)
     size = settings.window_lines
     step = max(1, size - settings.window_overlap)
-    out: list[Chunk] = []
-    for i in range(0, len(entries), step):
-        window = entries[i : i + size]
-        if not any(number in own_lines for number, _ in window):
+    found: list[Chunk] = []
+    for i in range(0, len(body), step):
+        window = body[i : i + size]
+        has_own_line = False
+        texts = []
+        for number, text in window:
+            texts.append(text)
+            if number in own_lines:
+                has_own_line = True
+        if not has_own_line:
             continue
-        start, end = window[0][0], window[-1][0]
-        window_symbol = f"{symbol}:{start}-{end}"
-        out.append(Chunk(
-            id=_chunk_id(repo_id, source_file.rel_path, start, end, window_symbol),
-            repo_id=repo_id, file_path=source_file.rel_path, start_line=start, end_line=end,
-            language=source_file.language, symbol=window_symbol, kind="block",
-            code="\n".join(text for _, text in window),
-        ))
-        if i + size >= len(entries):
+        start = window[0][0]
+        end = window[-1][0]
+        found.append(_make_chunk(source_file, repo_id, start, end, f"{symbol}:{start}-{end}", "block", "\n".join(texts)))
+        if i + size >= len(body):
             break
-    return out
+    return found
 
 
 def _chunk_markdown(source_file: SourceFile, text: str, repo_id: str) -> list[Chunk]:
@@ -595,19 +592,7 @@ def _chunk_markdown(source_file: SourceFile, text: str, repo_id: str) -> list[Ch
             chunks.extend(_window_split(sec_lines, start, source_file, repo_id, title))
         else:
             code = "\n".join(sec_lines).strip()
-            chunks.append(
-                Chunk(
-                    id=_chunk_id(repo_id, source_file.rel_path, start, end, title),
-                    repo_id=repo_id,
-                    file_path=source_file.rel_path,
-                    start_line=start,
-                    end_line=end,
-                    language=source_file.language,
-                    symbol=title,
-                    kind="section",
-                    code=code,
-                )
-            )
+            chunks.append(_make_chunk(source_file, repo_id, start, end, title, "section", code))
     return chunks
 
 
@@ -652,7 +637,7 @@ def chunk_file(source_file: SourceFile, repo_id: str) -> list[Chunk]:
         try:
             root = parser.parse(source).root_node
             spans: list[tuple[int, int, str]] = []
-            chunks = _collect(root, source, source_file, repo_id, spans=spans)
+            chunks = _collect(root, source, source_file, repo_id, None, spans)
             if chunks:
                 try:
                     chunks = chunks + _gap_chunks(chunks, text, source_file, repo_id, spans, _import_lines(root))

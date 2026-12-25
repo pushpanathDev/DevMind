@@ -6,7 +6,7 @@ import builtins
 import logging
 import re
 
-from ..domain import RetrievedChunk
+from ..domain import RetrievedChunk, symbol_base
 from ..services import graph_service, symbol_lookup
 from . import chunk_store, embedder
 
@@ -56,7 +56,7 @@ def flow_start_targets(question: str) -> tuple[list[str], list[str]]:
 
 def _defines_start(record: dict, symbol: str, start_files: set[str]) -> bool:
     """True when the record is a window of `symbol`, in a start file if the question names one."""
-    if record.get("symbol", "").split(":", 1)[0] != symbol:
+    if symbol_base(record.get("symbol", "")) != symbol:
         return False
     path = record.get("file_path", "")
     return not start_files or any(path.endswith(f) for f in start_files)

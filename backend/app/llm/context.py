@@ -120,11 +120,17 @@ def context_sources(contexts: list[RetrievedChunk]) -> list[list[tuple[str, int,
     return sources
 
 
-def _has_sufficient_context(
-    question: str, contexts: list[RetrievedChunk], synthesis_mode: bool = False
-) -> bool:
-    # Overview questions may be answered from docs alone
-    return bool(contexts) and (synthesis_mode or any(c.chunk_type == "code" for c in contexts))
+def has_code(chunks: list[RetrievedChunk]) -> bool:
+    for chunk in chunks:
+        if chunk.chunk_type == "code":
+            return True
+    return False
+
+
+def _has_sufficient_context(contexts: list[RetrievedChunk], is_overview: bool = False) -> bool:
+    if is_overview:
+        return bool(contexts)     # an overview may be answered from docs alone
+    return has_code(contexts)
 
 
 _TOP_CHUNK_CHARS = 4000        # the best-ranked chunks may grow to this size
@@ -146,7 +152,9 @@ def _chunk_budgets(
     other chunks share the rest equally (at most max_chunk_chars). Space left over is handed out in `order` (default: rank
     order), up to _TOP_CHUNK_CHARS for ordinary hits. Every chunk stays visible.
     """
-    overhead = sum(len(h) + 40 for h in headers)
+    overhead = 0
+    for header in headers:
+        overhead += len(header) + 40     # 40: the END SOURCE line and the line breaks
     available = max_total_chars - overhead
     chosen = chosen or set()
     order = list(order) if order is not None else list(range(len(views)))
@@ -166,6 +174,7 @@ def _chunk_budgets(
         if i not in chosen:
             rest.append(i)
     if rest:
+        # At least 300, so every chunk stays visible.
         share = max(300, min(max_chunk_chars, (available - sum(caps)) // len(rest)))
         for i in rest:
             caps[i] = min(len(views[i]), share)
@@ -202,7 +211,11 @@ def clipped_views(
 
     def group(c: RetrievedChunk) -> int:
         sources = set(c.sources)
-        return 0 if sources & _PINNED_SOURCES else 1 if sources & _SUPPORTING_SOURCES else 2
+        if sources & _PINNED_SOURCES:
+            return 0
+        if sources & _SUPPORTING_SOURCES:
+            return 1
+        return 2
 
     order = sorted(range(len(contexts)), key=lambda i: (group(contexts[i]), i))
     chosen: set[int] = set()
@@ -292,7 +305,7 @@ def _build_messages(
     else:
         system = _SYSTEM_PROMPT
 
-    if contexts and not any(c.chunk_type == "code" for c in contexts):
+    if contexts and not has_code(contexts):
         system += (
             "\n\nRETRIEVAL SIGNAL: No implementation code chunks were found. "
             "The supplied material is documentation/configuration/generated content only. "
@@ -331,6 +344,7 @@ def _build_messages(
     calls = _flow_block(flow) if flow else ""
 
     # Whatever the system prompt, history, calls and question leave goes to the code.
+    # 100: the labels and line breaks of the user message.
     request_chars = int((_REQUEST_TOKEN_LIMIT - max_tokens - _REQUEST_MARGIN_TOKENS) * _CHARS_PER_TOKEN)
     used = len(system) + sum(len(t["content"]) for t in history) + len(calls) + len(question) + len(suffix) + 100
     max_total = max(2_000, min(max_total, request_chars - used))

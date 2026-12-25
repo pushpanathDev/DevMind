@@ -223,13 +223,21 @@ def build_graph(repo_id: str, question: str, initial: list[RetrievedChunk], dead
         call = state["call"]
         started = time.monotonic()
         scene = {"files": [], "pieces": []}
-        if _repeats(steps + [call]) > _repeats(steps):
+        arguments = call["arguments"]
+        already_made = False
+        for earlier in steps:
+            if earlier["action"] == call["action"] and earlier["arguments"] == arguments:
+                already_made = True
+        if already_made:
             result, preview = "Not run: this call was already made. Choose a different one.", []
         else:
             tool = getattr(code_tools, call["action"])      # one of the names in PLANNER_FORMAT
-            result, preview = tool(repo_id, *call["arguments"].values())
+            if call["action"] == "read_lines":
+                result, preview = tool(repo_id, arguments["path"], arguments["line_start"], arguments["line_end"])
+            else:
+                result, preview = tool(repo_id, arguments["text"])
             if on_step:
-                scene = code_tools.scene(repo_id, call["action"], call["arguments"], preview)
+                scene = code_tools.scene(repo_id, call["action"], arguments, preview)
         step = dict(call, result=result, seconds=round(time.monotonic() - started, 2))
         if on_step:
             on_step(dict(step, preview=preview, scene=scene))      # only for the user: not kept in the state
@@ -279,16 +287,16 @@ def _first_lines(code: str) -> str:
 def _overlapping(records: list[dict], path: str, first: int, last: int) -> list[dict]:
     """The stored chunk with exactly these lines, or every chunk that shares lines with them."""
     found = []
-    for rec in records:
-        if rec["file_path"] != path or rec["end_line"] < first or rec["start_line"] > last:
+    for record in records:
+        if record["file_path"] != path or record["end_line"] < first or record["start_line"] > last:
             continue
-        if rec["start_line"] == first and rec["end_line"] == last:
-            return [rec]
-        found.append(rec)
+        if record["start_line"] == first and record["end_line"] == last:
+            return [record]
+        found.append(record)
     return found
 
 
-def _located(records: list[dict], step: dict) -> list[Place]:
+def places_in_result(records: list[dict], step: dict) -> list[Place]:
     """A place for every location in a tool result."""
     found = []
     for line in step["result"].split("\n"):
@@ -299,28 +307,29 @@ def _located(records: list[dict], step: dict) -> list[Place]:
             continue
         path, first = match.group(1), int(match.group(2))
         if match.group(3):
-            whole = _overlapping(records, path, first, int(match.group(3)))
+            found_records = _overlapping(records, path, first, int(match.group(3)))
         else:
-            rec = smallest_chunk(records, path, first)
-            if rec is None:
+            record = smallest_chunk(records, path, first)
+            if record is None:
                 continue
             if step["action"] != "callees_of":
-                chunk, text = cut_around(rec, first, "agent")
+                chunk, text = cut_around(record, first, "agent")
                 found.append(Place(chunk, f"line {first}: {text[:PREVIEW_CHARS]}", first, text))
                 continue
-            whole = [rec]                    # the definition of a callee
-        for rec in whole:
-            chunk = RetrievedChunk.from_record(rec, source="agent")
+            found_records = [record]            # the definition of a callee
+        for record in found_records:
+            chunk = RetrievedChunk.from_record(record, source="agent")
             found.append(Place(chunk, _first_lines(chunk.code)))
     return found
 
 
-def _holder(places: list[Place], hit: Place) -> Place | None:
+def place_that_shows(places: list[Place], hit: Place) -> Place | None:
     """The listed chunk, not longer than WHOLE_LINES, that already shows a hit line."""
-    for p in places:
-        c = p.chunk
-        if c.end_line - c.start_line < WHOLE_LINES and shows_line(c, hit.chunk.file_path, hit.line, hit.text):
-            return p
+    for place in places:
+        chunk = place.chunk
+        is_short = chunk.end_line - chunk.start_line < WHOLE_LINES
+        if is_short and shows_line(chunk, hit.chunk.file_path, hit.line, hit.text):
+            return place
     return None
 
 
@@ -340,17 +349,17 @@ def find_places(repo_id: str, initial: list[RetrievedChunk], steps: list[dict]) 
     records = chunk_store.load_records(repo_id)
     hits = []
     for step in steps:
-        for place in _located(records, step):
+        for place in places_in_result(records, step):
             if place.line:
                 hits.append(place)
             elif not _is_listed(places, place.chunk):
                 places.append(place)
     for hit in hits:      # after the whole chunks, so that each hit finds the chunk around it
-        holder = _holder(places, hit)
-        if not holder:
+        listed = place_that_shows(places, hit)
+        if not listed:
             places.append(hit)
-        elif hit.preview not in holder.preview:
-            holder.preview += "\n" + hit.preview
+        elif hit.preview not in listed.preview:
+            listed.preview += "\n" + hit.preview
     return places[:MAX_CANDIDATES]
 
 

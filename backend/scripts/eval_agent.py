@@ -22,6 +22,8 @@ from pathlib import Path
 
 import groq
 
+from eval_answers import repo_ids_of
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 PAUSE_S = 20             # before every answer call: Groq per-minute limit
@@ -129,7 +131,6 @@ async def main() -> None:
     ids, out = sys.argv[3].split(","), Path(sys.argv[4])
 
     from app.agent import graph
-    from app.db import Repo, SessionLocal
     from app.llm.groq_client import PoolExhaustedError
     from app.retrieval.question_kind import is_deep_question
     from app.services import query_service
@@ -142,12 +143,7 @@ async def main() -> None:
         saved_ids.add(r["id"])
     earlier_tokens = data["jina_tokens"]
 
-    repo_ids = {}
-    with SessionLocal() as session:
-        for repo in session.query(Repo).filter(Repo.user_id == user_id).all():
-            name = repo.git_url.rstrip("/").split("/")[-1].removesuffix(".git").lower()
-            repo_ids[name] = repo.id
-
+    repo_ids = repo_ids_of(user_id)
     tokens, failed = count_jina_tokens()
     groq_tokens = count_groq_tokens()
 

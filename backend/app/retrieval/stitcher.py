@@ -12,7 +12,8 @@ import re
 
 from sqlalchemy import or_
 
-from ..domain import RetrievedChunk
+from ..domain import RetrievedChunk, bare_name, symbol_base
+from ..services import symbol_lookup
 
 logger = logging.getLogger("devmind.retrieval.stitcher")
 
@@ -77,12 +78,10 @@ def _collect_cross_file_callees(
     repo_id: str,
 ) -> list[tuple[str, str]]:
     """(callee_sym, callee_file) of the calls the chunks make into other files, best-ranked chunk first."""
-    from ..db import CallEdge, SessionLocal
+    from ..db import CallEdge, SessionLocal     # imported here: tests replace SessionLocal in app.db
 
     # Call edges store bare scope names ("compile") while chunks are named
     # Class.method ("StateGraph.compile[:a-b]"); look up both forms.
-    def _bare(symbol: str) -> str:
-        return symbol.split(":", 1)[0].rsplit(".", 1)[-1]
 
     # (file, symbol) of each retrieved chunk -> its rank. Only calls made by the
     # retrieved functions count: taking every edge of a retrieved file let any
@@ -92,8 +91,8 @@ def _collect_cross_file_callees(
     for rank, chunk in enumerate(chunks):
         rank_by_file.setdefault(chunk.file_path, rank)
         if chunk.symbol:
-            rank_by_caller.setdefault((chunk.file_path, chunk.symbol.split(":", 1)[0]), rank)
-            rank_by_caller.setdefault((chunk.file_path, _bare(chunk.symbol)), rank)
+            rank_by_caller.setdefault((chunk.file_path, symbol_base(chunk.symbol)), rank)
+            rank_by_caller.setdefault((chunk.file_path, bare_name(chunk.symbol)), rank)
     caller_syms: list[str] = []
     for _, symbol in rank_by_caller:
         if symbol not in caller_syms:
@@ -149,17 +148,12 @@ def _fetch_callee_chunk(
     Order: a chunk named symbol / Class.symbol; else a code chunk in the file whose
     text defines it (a method inside a class chunk, e.g. BranchSpec.from_path).
     """
-    from ..services.symbol_lookup import _load_records
-
     try:
         in_file: list[dict] = []
-        for record in _load_records(repo_id):
+        for record in symbol_lookup._load_records(repo_id):
             if record.get("file_path") == file_path and record.get("start_line", 0) > 0:
                 in_file.append(record)
-        bare = symbol.rsplit(".", 1)[-1]
-
-        def base(record: dict) -> str:
-            return (record.get("symbol") or "").split(":", 1)[0]
+        bare = symbol.rsplit(".", 1)[-1]     # not bare_name: a $ref is a path and may hold a colon
 
         def order(record: dict) -> tuple[bool, int]:
             """By line, but @overload stubs last: they stand before the real definition (Pregel.stream)."""
@@ -171,7 +165,7 @@ def _fetch_callee_chunk(
 
         named: list[dict] = []
         for record in in_file:
-            name = base(record)
+            name = symbol_base(record["symbol"])
             if name == symbol or name == bare or name.endswith("." + bare):
                 named.append(record)
         if named:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+from ..domain import bare_name, symbol_base
 from ..retrieval import chunk_store, hybrid
 from ..retrieval.chunk_cut import chunk_lines, number_lines, smallest_chunk
 from ..services import graph_service, symbol_lookup
@@ -56,11 +57,6 @@ def _snippet(path: str, start: int, end: int, code: str, label: str) -> str:
     return f"{path}:{start}-{end}  {label}\n{code.rstrip()}"
 
 
-def _bare(symbol: str) -> str:
-    """'StateGraph.compile:1177-1236' -> 'compile'."""
-    return symbol.split(":", 1)[0].rsplit(".", 1)[-1]
-
-
 def _definition(repo_id: str, name: str):
     """The first chunk that defines the name, or None."""
     for match in symbol_lookup.lookup(repo_id, name, k=3):
@@ -69,36 +65,32 @@ def _definition(repo_id: str, name: str):
     return None
 
 
-def _is_defined(repo_id: str, name: str) -> bool:
-    return _definition(repo_id, name) is not None
-
-
 def _definitions(records: list[dict], files: set[str]) -> dict[tuple[str, str], dict]:
     """(file, function name) -> the first chunk that defines it, for the files given."""
     found = {}
-    for rec in records:
-        if rec["file_path"] in files and rec.get("kind") != "class":
-            found.setdefault((rec["file_path"], _bare(rec.get("symbol") or "")), rec)
+    for record in records:
+        if record["file_path"] in files and record.get("kind") != "class":
+            found.setdefault((record["file_path"], bare_name(record["symbol"])), record)
     return found
 
 
 def _file_lines(records: list[dict], path: str) -> dict[int, str]:
     """Line number -> text for one file, from its stored chunks."""
     lines = {}
-    for rec in records:
-        if rec["file_path"] != path:
+    for record in records:
+        if record["file_path"] != path:
             continue
-        for number, text in chunk_lines(rec):
+        for number, text in chunk_lines(record):
             lines[number] = text
     return lines
 
 
 # ─── Tools ─────────────────────────────────────────────────────────────────────
 
-def _rank(rec: dict) -> int:
-    if "tests" in rec["file_path"].split("/"):
+def _rank(record: dict) -> int:
+    if "tests" in record["file_path"].split("/"):
         return KIND_ORDER["test"]
-    return KIND_ORDER.get(rec["chunk_type"], 0)
+    return KIND_ORDER.get(record["chunk_type"], 0)
 
 
 def search(repo_id: str, query: str) -> tuple[str, list[dict]]:
@@ -109,15 +101,15 @@ def search(repo_id: str, query: str) -> tuple[str, list[dict]]:
     preview = []
     files = set()       # one preview line per file
     seen = set()
-    for rec in sorted(chunk_store.load_records(repo_id), key=_rank):
-        for number, line in chunk_lines(rec):
-            key = (rec["file_path"], number)
+    for record in sorted(chunk_store.load_records(repo_id), key=_rank):
+        for number, line in chunk_lines(record):
+            key = (record["file_path"], number)
             if query in line and key not in seen:   # overlapping chunks repeat lines
                 seen.add(key)
-                matches.append(f"{rec['file_path']}:{number}  {line.strip()[:MAX_LINE_CHARS]}")
-                if rec["file_path"] not in files:
-                    files.add(rec["file_path"])
-                    _add_preview(preview, rec["file_path"], number, line)
+                matches.append(f"{record['file_path']}:{number}  {line.strip()[:MAX_LINE_CHARS]}")
+                if record["file_path"] not in files:
+                    files.add(record["file_path"])
+                    _add_preview(preview, record["file_path"], number, line)
 
     out = [f"EXACT MATCHES: {len(matches)}"]
     out += matches[:MAX_EXACT]
@@ -125,14 +117,14 @@ def search(repo_id: str, query: str) -> tuple[str, list[dict]]:
         out.append(f"{len(matches) - MAX_EXACT} more matches not shown")
 
     out.append("\nCLOSEST BY MEANING:")
-    for c in hybrid.retrieve(repo_id, query, final_k=MAX_SIMILAR, rerank=False):
+    for chunk in hybrid.retrieve(repo_id, query, final_k=MAX_SIMILAR, rerank=False):
         lines = []
-        for line in c.code.split("\n")[:SIMILAR_LINES]:
+        for line in chunk.code.split("\n")[:SIMILAR_LINES]:
             lines.append(line[:MAX_LINE_CHARS])
-        out.append(_snippet(c.file_path, c.start_line, c.end_line, "\n".join(lines), c.symbol))
-        if not matches and c.file_path not in files:
-            files.add(c.file_path)
-            _add_preview(preview, c.file_path, c.start_line, lines[0])
+        out.append(_snippet(chunk.file_path, chunk.start_line, chunk.end_line, "\n".join(lines), chunk.symbol))
+        if not matches and chunk.file_path not in files:
+            files.add(chunk.file_path)
+            _add_preview(preview, chunk.file_path, chunk.start_line, lines[0])
     return _cap("\n".join(out), "use a more specific query"), preview
 
 
@@ -143,12 +135,12 @@ def find_symbol(repo_id: str, name: str) -> tuple[str, list[dict]]:
     for match in symbol_lookup.lookup(repo_id, name, k=4):
         if match.match_type == "bm25":
             continue
-        c = match.chunk
+        chunk = match.chunk
         if not blocks:       # the first definition
-            for number, text in number_lines(c.code, c.start_line, c.end_line):
+            for number, text in number_lines(chunk.code, chunk.start_line, chunk.end_line):
                 if number is not None:
-                    _add_preview(preview, c.file_path, number, text)
-        blocks.append(_snippet(c.file_path, c.start_line, c.end_line, c.code, c.symbol))
+                    _add_preview(preview, chunk.file_path, number, text)
+        blocks.append(_snippet(chunk.file_path, chunk.start_line, chunk.end_line, chunk.code, chunk.symbol))
     if not blocks:
         return f"{name} was not found in the index.", []
     return _cap("\n\n".join(blocks), "use a qualified name such as Class.method"), preview
@@ -157,10 +149,10 @@ def find_symbol(repo_id: str, name: str) -> tuple[str, list[dict]]:
 def _call_edges(repo_id: str, name: str) -> list[dict]:
     """The calls of a function, source files first, then tests."""
     edges = []
-    for e in graph_service.callers(repo_id, name):
-        if e.get("edge_type", "call") == "call":
-            edges.append(e)
-    edges.sort(key=lambda e: ("test" in e["caller_file"].lower(), e["caller_file"], e["line"] or 0))
+    for edge in graph_service.callers(repo_id, name):
+        if edge.get("edge_type", "call") == "call":
+            edges.append(edge)
+    edges.sort(key=lambda edge: ("test" in edge["caller_file"].lower(), edge["caller_file"], edge["line"] or 0))
     return edges
 
 
@@ -168,7 +160,7 @@ def callers_of(repo_id: str, name: str) -> tuple[str, list[dict]]:
     """One line per caller: path:line, enclosing function, the calling line."""
     edges = _call_edges(repo_id, name)
     if not edges:
-        if _is_defined(repo_id, name):
+        if _definition(repo_id, name):
             return f"No callers of {name} found in the call graph.", []
         return f"{name} was not found in the index.", []
 
@@ -176,13 +168,13 @@ def callers_of(repo_id: str, name: str) -> tuple[str, list[dict]]:
     file_lines = {}
     out = []
     preview = []
-    for e in edges:
-        path = e["caller_file"]
+    for edge in edges:
+        path = edge["caller_file"]
         if path not in file_lines:
             file_lines[path] = _file_lines(records, path)
-        code = file_lines[path].get(e["line"], "").strip()[:MAX_LINE_CHARS]
-        out.append(f"{path}:{e['line']}  {e['caller_sym']}  {code}")
-        _add_preview(preview, path, e["line"], e["caller_sym"])
+        code = file_lines[path].get(edge["line"], "").strip()[:MAX_LINE_CHARS]
+        out.append(f"{path}:{edge['line']}  {edge['caller_sym']}  {code}")
+        _add_preview(preview, path, edge["line"], edge["caller_sym"])
     return _cap("\n".join(out), "use a qualified name such as Class.method"), preview
 
 
@@ -190,31 +182,33 @@ def callees_of(repo_id: str, name: str) -> tuple[str, list[dict]]:
     """One line per callee, with path:line where it is defined."""
     edges = graph_service.callees(repo_id, name)
     if not edges:
-        if _is_defined(repo_id, name):
+        if _definition(repo_id, name):
             return f"{name} calls nothing recorded in the call graph.", []
         return f"{name} was not found in the index.", []
 
     wanted = set()
-    for e in edges:
-        wanted.add(e["callee_file"])
+    for edge in edges:
+        wanted.add(edge["callee_file"])
     definitions = _definitions(chunk_store.load_records(repo_id), wanted)
 
     out = []
     preview = []
     unresolved = []
     seen = set()
-    for e in edges:
-        key = (e["callee_sym"], e["callee_file"])
+    for edge in edges:
+        key = (edge["callee_sym"], edge["callee_file"])
         if key in seen:
             continue
         seen.add(key)
-        if not e["callee_file"]:
-            unresolved.append(e["callee_sym"])
+        if not edge["callee_file"]:
+            unresolved.append(edge["callee_sym"])
             continue
-        rec = definitions.get((e["callee_file"], e["callee_sym"]))
-        where = e["callee_file"] + (f":{rec['start_line']}" if rec else "")
-        out.append(f"{e['callee_sym']}  {where}")
-        _add_preview(preview, e["caller_file"], e["line"], e["callee_sym"])
+        record = definitions.get((edge["callee_file"], edge["callee_sym"]))
+        where = edge["callee_file"]
+        if record:
+            where += f":{record['start_line']}"
+        out.append(f"{edge['callee_sym']}  {where}")
+        _add_preview(preview, edge["caller_file"], edge["line"], edge["callee_sym"])
     if unresolved:
         out.append("not resolved (external or builtin): " + ", ".join(unresolved))
     return _cap("\n".join(out), "use a qualified name such as Class.method"), preview
@@ -260,11 +254,6 @@ def read_lines(repo_id: str, path: str, line_start: int, line_end: int) -> tuple
 # What a call looked at, for the user's drawing: files with line numbers and pieces of code.
 # Built apart from the tools above and never sent to the planner.
 
-def _name(symbol: str) -> str:
-    """'StateGraph.compile:1177-1236' -> 'StateGraph.compile'."""
-    return symbol.split(":", 1)[0]
-
-
 def _code(code: str, start: int, end: int, count: int) -> list[list]:
     """[[number, text], ...] for the first lines of a stored chunk that are in the file."""
     out = []
@@ -281,7 +270,7 @@ def _piece(path: str, start: int, end: int, name: str, line: int | None, code: l
 def _chunk_piece(chunk, count: int) -> dict:
     """A piece for a whole definition, at its first lines."""
     code = _code(chunk.code, chunk.start_line, chunk.end_line, count)
-    return _piece(chunk.file_path, chunk.start_line, chunk.end_line, _name(chunk.symbol), None, code)
+    return _piece(chunk.file_path, chunk.start_line, chunk.end_line, symbol_base(chunk.symbol), None, code)
 
 
 def _scene_search(repo_id: str, query: str, preview: list[dict]) -> dict:
@@ -290,21 +279,21 @@ def _scene_search(repo_id: str, query: str, preview: list[dict]) -> dict:
     records = chunk_store.load_records(repo_id)
     lines = {}      # file -> numbers of its lines with the text, none twice
     seen = set()
-    for rec in records:
-        for number, line in chunk_lines(rec):
-            key = (rec["file_path"], number)
+    for record in records:
+        for number, line in chunk_lines(record):
+            key = (record["file_path"], number)
             if query in line and key not in seen:
                 seen.add(key)
-                lines.setdefault(rec["file_path"], []).append(number)
+                lines.setdefault(record["file_path"], []).append(number)
     if not lines:
         # The preview holds file and first line of the similar chunks the search found.
         pieces = []
         for item in preview[:SCENE_PIECES]:
-            for rec in records:
-                if rec["file_path"] == item["file"] and rec["start_line"] == item["line"]:
-                    code = _code(rec["code"], rec["start_line"], rec["end_line"], SCENE_SIMILAR_LINES)
-                    pieces.append(_piece(rec["file_path"], rec["start_line"], rec["end_line"],
-                                         _name(rec["symbol"]), None, code))
+            for record in records:
+                if record["file_path"] == item["file"] and record["start_line"] == item["line"]:
+                    code = _code(record["code"], record["start_line"], record["end_line"], SCENE_SIMILAR_LINES)
+                    pieces.append(_piece(record["file_path"], record["start_line"], record["end_line"],
+                                         symbol_base(record["symbol"]), None, code))
                     break
         return {"files": [], "pieces": pieces}
     files = []
@@ -331,22 +320,22 @@ def _scene_callers_of(repo_id: str, name: str) -> dict:
         pieces.append(_chunk_piece(asked, SCENE_DEFINITION_LINES))
     records = chunk_store.load_records(repo_id)
     callers = 0
-    for e in edges:
-        if not e["line"] or callers == SCENE_PIECES:
+    for edge in edges:
+        if not edge["line"] or callers == SCENE_PIECES:
             continue
         callers += 1
-        file_lines = _file_lines(records, e["caller_file"])
+        file_lines = _file_lines(records, edge["caller_file"])
         code = []
-        for number in range(e["line"], e["line"] + SCENE_CALLER_LINES):
+        for number in range(edge["line"], edge["line"] + SCENE_CALLER_LINES):
             if number in file_lines:
                 code.append([number, file_lines[number].rstrip()[:SCENE_LINE_CHARS]])
-        around = smallest_chunk(records, e["caller_file"], e["line"])
+        around = smallest_chunk(records, edge["caller_file"], edge["line"])
         if around:
-            pieces.append(_piece(e["caller_file"], around["start_line"], around["end_line"],
-                                 _name(around["symbol"]), e["line"], code))
+            pieces.append(_piece(edge["caller_file"], around["start_line"], around["end_line"],
+                                 symbol_base(around["symbol"]), edge["line"], code))
         else:
-            last = code[-1][0] if code else e["line"]
-            pieces.append(_piece(e["caller_file"], e["line"], last, e["caller_sym"], e["line"], code))
+            last = code[-1][0] if code else edge["line"]
+            pieces.append(_piece(edge["caller_file"], edge["line"], last, edge["caller_sym"], edge["line"], code))
     return {"files": [], "pieces": pieces}
 
 
@@ -359,20 +348,21 @@ def _scene_callees_of(repo_id: str, name: str) -> dict:
     if asked:
         pieces.append(_chunk_piece(asked, SCENE_DEFINITION_LINES))
     wanted = set()
-    for e in edges:
-        wanted.add(e["callee_file"])
+    for edge in edges:
+        wanted.add(edge["callee_file"])
     definitions = _definitions(chunk_store.load_records(repo_id), wanted)
     seen = set()
     called = 0
-    for e in edges:
-        key = (e["callee_file"], e["callee_sym"])
+    for edge in edges:
+        key = (edge["callee_file"], edge["callee_sym"])
         if key in seen or key not in definitions or called == SCENE_PIECES:
             continue
         seen.add(key)
         called += 1
-        rec = definitions[key]
-        code = _code(rec["code"], rec["start_line"], rec["end_line"], SCENE_CALLEE_LINES)
-        pieces.append(_piece(rec["file_path"], rec["start_line"], rec["end_line"], _name(rec["symbol"]), None, code))
+        record = definitions[key]
+        code = _code(record["code"], record["start_line"], record["end_line"], SCENE_CALLEE_LINES)
+        pieces.append(_piece(record["file_path"], record["start_line"], record["end_line"],
+                             symbol_base(record["symbol"]), None, code))
     return {"files": [], "pieces": pieces}
 
 
@@ -383,17 +373,19 @@ def _scene_read_lines(repo_id: str, path: str, line_start: int, line_end: int) -
     records = chunk_store.load_records(repo_id)
     lines = _file_lines(records, path)
     code = []
-    first = last = 0
+    first = 0
+    last = 0
     for number in range(line_start, line_end + 1):
         if number in lines:
-            first = first or number
+            if first == 0:
+                first = number
             last = number
             if len(code) < SCENE_READ_LINES:
                 code.append([number, lines[number].rstrip()[:SCENE_LINE_CHARS]])
     if not first:
         return {"files": [], "pieces": []}
     around = smallest_chunk(records, path, first)
-    name = _name(around["symbol"]) if around else ""
+    name = symbol_base(around["symbol"]) if around else ""
     return {"files": [], "pieces": [_piece(path, first, last, name, None, code)]}
 
 
@@ -406,10 +398,12 @@ _SCENES = {
 def scene(repo_id: str, action: str, arguments: dict, preview: list[dict]) -> dict:
     """The scene of a finished call. If it cannot be built: logged, and both lists empty."""
     try:
-        values = list(arguments.values())
+        build = _SCENES[action]
+        if action == "read_lines":
+            return build(repo_id, arguments["path"], arguments["line_start"], arguments["line_end"])
         if action == "search":
-            values.append(preview)
-        return _SCENES[action](repo_id, *values)
+            return build(repo_id, arguments["text"], preview)
+        return build(repo_id, arguments["text"])
     except Exception:  # noqa: BLE001
         logger.exception("Scene failed for %s", action)
         return {"files": [], "pieces": []}

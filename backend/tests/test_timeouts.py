@@ -53,15 +53,16 @@ def test_embed_queries_sends_only_uncached_texts_in_one_request(monkeypatch):
 
 # ─── Sync Groq helper must not sleep for minutes ─────────────────────────────
 
-def test_sync_pool_call_fails_fast_when_all_keys_cool_for_long(monkeypatch):
+def test_helper_chat_fails_fast_when_all_keys_cool_for_long(monkeypatch):
     pool = groq_client.GroqKeyPool(["k1", "k2"])
     for key in ("k1", "k2"):
         pool.mark_limited("m", key, 1_000)
     monkeypatch.setattr(groq_client, "get_pool", lambda: pool)
     monkeypatch.setattr(groq_client.time, "sleep", lambda s: pytest.fail(f"slept {s:.0f}s"))
-    settings = SimpleNamespace(groq_model="m", groq_temperature=0)
+    settings = SimpleNamespace(groq_helper_model="m", groq_helper_reasoning_effort="")
+    monkeypatch.setattr(groq_client, "get_settings", lambda: settings)
     with pytest.raises(groq_client.PoolExhaustedError):
-        groq_client._sync_pool_call(settings, [{"role": "user", "content": "hi"}], 10)
+        groq_client.helper_chat([{"role": "user", "content": "hi"}], 10)
 
 
 def test_a_rate_limit_counts_for_one_model_only():

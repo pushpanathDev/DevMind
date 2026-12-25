@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..db import CallEdge, SessionLocal
+from ..domain import bare_name, symbol_base
 
 
 # ─── Symbol names ──────────────────────────────────────────────────────────────
@@ -10,24 +11,15 @@ from ..db import CallEdge, SessionLocal
 # scope name ("method") plus file paths. A qualified name is matched on its
 # bare part and narrowed to the files where its class is defined.
 
-def split_symbol(symbol: str) -> tuple[str, str | None]:
-    """'StateGraph.compile:1177-1236' -> ('compile', 'StateGraph'); 'compile' -> ('compile', None)."""
-    base = symbol.strip().split(":", 1)[0]
-    if "." in base:
-        qualifier, bare = base.rsplit(".", 1)
-        return bare, qualifier
-    return base, None
-
-
 def defining_files(repo_id: str, symbol: str) -> set[str]:
     """Files whose chunks define `symbol` or a member of it (from the BM25 records)."""
     from .symbol_lookup import _load_records
 
-    bare, qualifier = split_symbol(symbol)
-    owner = qualifier or bare
+    asked = symbol_base(symbol.strip())
+    owner = asked.rpartition(".")[0] or bare_name(asked)     # the class, or the function itself
     files: set[str] = set()
     for record in _load_records(repo_id):
-        base = (record.get("symbol") or "").split(":", 1)[0]
+        base = symbol_base(record["symbol"])
         if base == owner or base.startswith(owner + ".") or base == symbol:
             files.add(record.get("file_path", ""))
     return files
@@ -40,10 +32,10 @@ def _edges(repo_id: str, column: str, symbol: str) -> list[dict]:
     (caller_file for callees, callee_file for callers); if that leaves nothing,
     return all name matches.
     """
-    bare, qualifier = split_symbol(symbol)
-    names = {symbol, bare}
+    asked = symbol_base(symbol.strip())
+    names = {symbol, bare_name(asked)}
     files: set[str] = set()
-    if qualifier:
+    if asked.rpartition(".")[0]:     # a class or module stands in front
         files = defining_files(repo_id, symbol)
     with SessionLocal() as session:
         rows = (
@@ -97,11 +89,11 @@ _main_parts: dict[str, list[dict]] = {}
 def main_parts(repo_id: str) -> list[dict]:
     """Up to 8 {file, symbol} of the functions that hold the repo together, best first; [] without call edges."""
     if repo_id not in _main_parts:
-        from ..retrieval import pinning
+        from ..retrieval import pinning     # imported here: pinning imports this file
 
         parts = []
         for record in pinning.main_code(repo_id):
-            parts.append({"file": record["file_path"], "symbol": record["symbol"].split(":")[0]})
+            parts.append({"file": record["file_path"], "symbol": symbol_base(record["symbol"])})
         _main_parts[repo_id] = parts
     return _main_parts[repo_id]
 

@@ -77,8 +77,8 @@ def test_gate_ignores_confidence_but_needs_a_code_chunk():
                           symbol="a", kind="function", code="def a(): ...", score=-7.0, chunk_type="code")
     doc = RetrievedChunk(id="d", file_path="README.md", start_line=1, end_line=2, language="markdown",
                          symbol="", kind="doc", code="text", score=1.0, chunk_type="doc")
-    assert groq_client._has_sufficient_context("How does render work?", [code])
-    assert not groq_client._has_sufficient_context("How does render work?", [doc])
-    assert not groq_client._has_sufficient_context("How does render work?", [])
-    assert groq_client._has_sufficient_context("What does it do?", [doc], True)
-    assert not groq_client._has_sufficient_context("What does it do?", [], True)
+    assert groq_client._has_sufficient_context([code])
+    assert not groq_client._has_sufficient_context([doc])
+    assert not groq_client._has_sufficient_context([])
+    assert groq_client._has_sufficient_context([doc], True)
+    assert not groq_client._has_sufficient_context([], True)

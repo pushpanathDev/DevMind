@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 
 
 _GENERATED_DIRS = {"generated", "gen", "dist", "build", "coverage"}
+# Folders with tests, docs and examples: their code does not count as the main code of a repo.
+NOT_SOURCE_DIRS = {
+    "test", "tests", "__tests__", "doc", "docs", "docs_src",
+    "example", "examples", "sample", "samples", "tutorial", "tutorials",
+}
 _TEST_MARKERS = (".test.", ".spec.", ".cy.")
 
 
@@ -33,6 +38,16 @@ def classify_chunk_type(file_path: str, language: str, kind: str = "") -> str:
     }:
         return "config"
     return "code"
+
+
+def symbol_base(symbol: str) -> str:
+    """'StateGraph.compile:1177-1236' -> 'StateGraph.compile'."""
+    return symbol.split(":")[0]
+
+
+def bare_name(symbol: str) -> str:
+    """'StateGraph.compile:1177-1236' -> 'compile'."""
+    return symbol_base(symbol).split(".")[-1]
 
 
 @dataclass

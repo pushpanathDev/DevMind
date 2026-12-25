@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from ..config import get_settings
 from ..db import ChunkRow, Repo, SessionLocal, new_id
-from ..ingestion import call_graph, chunker, cloner, deduplicator, progress as prog, repo_map as rmap, walker
+from ..ingestion import call_graph, chunker, cloner, deduplicator, progress, repo_map, walker
 from ..retrieval import chunk_store, embedder
 from ..security import repo_name_from_url, validate_git_url
 from ..user_errors import UserFacingError
@@ -24,9 +24,9 @@ from . import film_service, graph_service
 logger = logging.getLogger("devmind.ingestion")
 
 
-def _embedding_text(c) -> str:
+def _embedding_text(chunk) -> str:
     """Path and symbol first: a window of a long method has no hint of its name in the code."""
-    return f"{c.file_path} {c.symbol}\n{c.code}"
+    return f"{chunk.file_path} {chunk.symbol}\n{chunk.code}"
 
 
 def delete_repo(repo_id: str) -> bool:
@@ -76,8 +76,7 @@ def _set_status(repo_id: str, **fields) -> None:
         if repo is None:
             return
         for key, value in fields.items():
-            if hasattr(repo, key):
-                setattr(repo, key, value)
+            setattr(repo, key, value)
         session.commit()
 
 
@@ -90,6 +89,43 @@ def _head_sha(repo_dir: Path) -> str | None:
     if result.returncode != 0:
         return None
     return result.stdout.strip()[:40]
+
+
+def _embed(repo_id: str, chunks: list) -> list:
+    """One vector per chunk, with a progress event after each batch."""
+    def on_batch(done: int, total: int) -> None:
+        progress.emit(repo_id, "embed", "progress", sample={"done": done, "total": total})
+
+    started = time.perf_counter()
+    texts = []
+    for chunk in chunks:
+        texts.append(_embedding_text(chunk))
+    embeddings = embedder.embed_texts(texts, on_batch=on_batch)
+    logger.info("Embedded %d chunks for repo %s in %.2fs", len(chunks), repo_id, time.perf_counter() - started)
+    return embeddings
+
+
+def _save_index(repo_id: str, chunks: list, embeddings: list, edges: list[dict], file_count: int,
+                commit_sha: str | None, repo_map_text: str) -> bool:
+    """Replace the old index in one transaction; False if the repo was deleted while indexing."""
+    with SessionLocal() as session:
+        repo = session.get(Repo, repo_id)
+        if repo is None:
+            logger.warning("run_ingestion: repo %s was deleted while indexing", repo_id)
+            return False
+        chunk_store.replace_chunks(session, repo_id, chunks, embeddings)
+        call_graph.persist_edges(session, repo_id, edges)
+        repo.status = "ready"
+        repo.file_count = file_count
+        repo.chunk_count = len(chunks)
+        repo.edge_count = len(edges)
+        repo.last_commit_sha = commit_sha
+        repo.repo_map = repo_map_text
+        repo.error = ""
+        # Before the commit: the status stream ends as soon as it sees "ready".
+        progress.emit(repo_id, "index", "done", f"{len(edges)} call edges")
+        session.commit()
+    return True
 
 
 def run_ingestion(repo_id: str) -> None:
@@ -115,19 +151,19 @@ def run_ingestion(repo_id: str) -> None:
     film_service.forget(repo_id)
 
     try:
-        prog.emit(repo_id, "clone", "start")
+        progress.emit(repo_id, "clone", "start")
         cloner.clone_repo(git_url, repo_dir)
-        prog.emit(repo_id, "clone", "done")
+        progress.emit(repo_id, "clone", "done")
 
-        prog.emit(repo_id, "parse", "start")
+        progress.emit(repo_id, "parse", "start")
         source_files = walker.discover_source_files(repo_dir)
         film_service.add(repo_id, "files", source_files)
-        prog.emit(repo_id, "parse", "done", f"{len(source_files)} files")
+        progress.emit(repo_id, "parse", "done", f"{len(source_files)} files")
 
-        prog.emit(repo_id, "chunk", "start")
+        progress.emit(repo_id, "chunk", "start")
         chunks = chunker.chunk_repo(source_files, repo_id)
         film_service.add(repo_id, "pieces", chunks)
-        prog.emit(repo_id, "chunk", "done", f"{len(chunks)} chunks")
+        progress.emit(repo_id, "chunk", "done", f"{len(chunks)} chunks")
 
         if len(chunks) > settings.max_chunks:
             raise UserFacingError(f"Repo is too large for this deployment: {len(chunks)} chunks, "
@@ -144,55 +180,31 @@ def run_ingestion(repo_id: str) -> None:
                 chunk_count=0,
                 error="No supported source files / chunks found",
             )
-            prog.cleanup(repo_id)
             return
 
-        repo_map_text = rmap.build_repo_map(chunks)
+        repo_map_text = repo_map.build_repo_map(chunks)
 
-        prog.emit(repo_id, "embed", "start")
-        started = time.perf_counter()
-        texts = []
-        for c in chunks:
-            texts.append(_embedding_text(c))
-        embeddings = embedder.embed_texts(
-            texts,
-            on_batch=lambda done, total: prog.emit(repo_id, "embed", "progress", sample={"done": done, "total": total}),
-        )
-        logger.info("Embedded %d chunks for repo %s in %.2fs", len(chunks), repo_id, time.perf_counter() - started)
+        progress.emit(repo_id, "embed", "start")
+        embeddings = _embed(repo_id, chunks)
         film_service.add(repo_id, "space", embeddings)
-        prog.emit(repo_id, "embed", "done")
+        progress.emit(repo_id, "embed", "done")
 
         chunks, embeddings = deduplicator.deduplicate(chunks, embeddings)
 
-        prog.emit(repo_id, "index", "start")
+        progress.emit(repo_id, "index", "start")
         edges = call_graph.extract_edges(source_files, chunks, repo_id)
         film_service.add(repo_id, "calls", edges)
         commit_sha = _head_sha(repo_dir)
-        with SessionLocal() as session:
-            repo = session.get(Repo, repo_id)
-            if repo is None:
-                logger.warning("run_ingestion: repo %s was deleted while indexing", repo_id)
-                film_service.forget(repo_id)
-                return
-            chunk_store.replace_chunks(session, repo_id, chunks, embeddings)
-            call_graph.persist_edges(session, repo_id, edges)
-            repo.status = "ready"
-            repo.file_count = len(source_files)
-            repo.chunk_count = len(chunks)
-            repo.edge_count = len(edges)
-            repo.last_commit_sha = commit_sha
-            repo.repo_map = repo_map_text
-            repo.error = ""
-            # Before the commit: the status stream ends as soon as it sees "ready".
-            prog.emit(repo_id, "index", "done", f"{len(edges)} call edges")
-            session.commit()
+        if not _save_index(repo_id, chunks, embeddings, edges, len(source_files), commit_sha, repo_map_text):
+            film_service.forget(repo_id)
+            return
         chunk_store.forget(repo_id)
         graph_service.forget_main_parts(repo_id)
         logger.info("Ingested repo %s: %d files, %d chunks, %d call edges",
                     repo_id, len(source_files), len(chunks), len(edges))
     except Exception as exc:  # noqa: BLE001
         logger.exception("Ingestion failed for %s", repo_id)
-        prog.emit(repo_id, "error", "error", str(exc)[:200])
+        progress.emit(repo_id, "error", "error", str(exc)[:200])
         reason = str(exc)[:500]
         if has_index:
             _set_status(repo_id, status="ready",
@@ -200,7 +212,7 @@ def run_ingestion(repo_id: str) -> None:
         else:
             _set_status(repo_id, status="failed", error=reason)
     finally:
-        prog.cleanup(repo_id)
+        progress.cleanup(repo_id)
         film_service.finish(repo_id)
         if settings.delete_repo_after_index:
             cloner.cleanup_repo(repo_dir)

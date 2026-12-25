@@ -26,8 +26,8 @@ _work: dict[str, dict] = {}
 
 def _files(entry: dict, work: dict, source_files) -> None:
     rows = []
-    for sf in source_files:
-        rows.append(film.file_row(sf.rel_path, walker.read_text(sf.abs_path) or ""))
+    for source_file in source_files:
+        rows.append(film.file_row(source_file.rel_path, walker.read_text(source_file.abs_path) or ""))
     entry["files"] = film.limit_lines(rows)
 
 
@@ -73,12 +73,15 @@ def add(repo_id: str, step: str, *args) -> None:
     try:
         entry = _films.get(repo_id)
         if entry is None:
-            entry = _films[repo_id] = {}
+            entry = {}
+            _films[repo_id] = entry
             while len(_films) > MAX_FILMS:
                 oldest = next(iter(_films))
                 _films.pop(oldest)
                 _work.pop(oldest, None)
-        _STEPS[step](entry, _work.setdefault(repo_id, {}), *args)
+        work = _work.setdefault(repo_id, {})
+        run_step = _STEPS[step]
+        run_step(entry, work, *args)
     except Exception:  # noqa: BLE001
         logger.exception("Film step %s failed for repo %s", step, repo_id)
 
@@ -103,16 +106,16 @@ def forget(repo_id: str) -> None:
 def _city_files(repo_id: str) -> list[dict]:
     """{p, n, L} of every file with chunks. A line that no chunk has is [0, 0]."""
     chunks_of = {}
-    for rec in chunk_store.load_records(repo_id):
-        chunks_of.setdefault(rec["file_path"], []).append(rec)
+    for record in chunk_store.load_records(repo_id):
+        chunks_of.setdefault(record["file_path"], []).append(record)
     rows = []
-    for path, recs in chunks_of.items():
+    for path, records in chunks_of.items():
         last = 0
-        for rec in recs:
-            last = max(last, rec["end_line"])
+        for record in records:
+            last = max(last, record["end_line"])
         text = [""] * last
-        for rec in recs:
-            for number, line in chunk_lines(rec):
+        for record in records:
+            for number, line in chunk_lines(record):
                 if number <= last:
                     text[number - 1] = line
         rows.append(film.file_row(path, "\n".join(text) + "\n"))      # the last "\n" keeps a blank last line

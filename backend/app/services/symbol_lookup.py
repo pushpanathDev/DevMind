@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..domain import RetrievedChunk
+from ..domain import RetrievedChunk, bare_name, symbol_base
 from ..retrieval import chunk_store
 from ..retrieval.hybrid import is_peripheral
 
@@ -28,33 +28,29 @@ class SymbolMatch:
     match_type: str   # exact | member | case_insensitive | prefix | substring | bm25
 
 
-def _is_side_record(rec: dict) -> bool:
-    """Test files and SDK / example copies."""
-    return rec.get("chunk_type") == "test" or is_peripheral(rec.get("file_path", ""))
-
-
-def _sort_within_tier(recs: list[dict]) -> list[dict]:
-    """Implementation before tests and peripheral copies, class headers first, @overload stubs last."""
-    def order(r: dict) -> tuple:
+def _sort_within_tier(records: list[dict]) -> list[dict]:
+    """Implementation before tests and peripheral code, class headers first, @overload stubs last."""
+    def order(record: dict) -> tuple:
         return (
-            r.get("chunk_type") == "test",
-            is_peripheral(r.get("file_path", "")),
-            r.get("kind") != "class",
-            (r.get("code") or "").lstrip().startswith("@overload"),
+            record.get("chunk_type") == "test",
+            is_peripheral(record["file_path"]),
+            record.get("kind") != "class",
+            (record.get("code") or "").lstrip().startswith("@overload"),
         )
 
-    return sorted(recs, key=order)
+    return sorted(records, key=order)
 
 
-def _split_by_side(recs: list[dict]) -> tuple[list[dict], list[dict]]:
+def _split_main(records: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The records of the main package, then those of tests and peripheral code (SDK, examples)."""
     main = []
-    side = []
-    for r in recs:
-        if _is_side_record(r):
-            side.append(r)
+    tests_and_peripheral = []
+    for record in records:
+        if record.get("chunk_type") == "test" or is_peripheral(record["file_path"]):
+            tests_and_peripheral.append(record)
         else:
-            main.append(r)
-    return main, side
+            main.append(record)
+    return main, tests_and_peripheral
 
 
 def lookup(repo_id: str, query: str, k: int = 10) -> list[SymbolMatch]:
@@ -67,56 +63,55 @@ def lookup(repo_id: str, query: str, k: int = 10) -> list[SymbolMatch]:
         return []
 
     # Collect the records into tiers.
-    q_lower = query.lower()
+    query_lower = query.lower()
     exact = []
     member = []
-    case_i = []
+    same_letters = []     # only upper and lower case differ
     prefix = []
     substring = []
-    for rec in records:
-        sym = rec.get("symbol", "")
-        if not sym or sym == "<anonymous>":
+    for record in records:
+        symbol = record.get("symbol", "")
+        if not symbol or symbol == "<anonymous>":
             continue
-        sym_lower = sym.lower()
-        base = sym.split(":", 1)[0]          # drop window suffix "compile:1177-1236"
-        if sym == query or base == query:
-            exact.append(rec)
-        elif base.rsplit(".", 1)[-1] == query:
-            member.append(rec)
-        elif sym_lower == q_lower:
-            case_i.append(rec)
-        elif sym_lower.startswith(q_lower):
-            prefix.append(rec)
-        elif q_lower in sym_lower:
-            substring.append(rec)
+        symbol_lower = symbol.lower()
+        if symbol == query or symbol_base(symbol) == query:
+            exact.append(record)
+        elif bare_name(symbol) == query:
+            member.append(record)
+        elif symbol_lower == query_lower:
+            same_letters.append(record)
+        elif symbol_lower.startswith(query_lower):
+            prefix.append(record)
+        elif query_lower in symbol_lower:
+            substring.append(record)
 
     # Exact names in tests / examples come after members in the main package:
     # "should_continue" means create_react_agent.should_continue, not the
     # nine copies in libs/cli examples.
-    exact_main, exact_side = _split_by_side(exact)
-    member_main, member_side = _split_by_side(member)
+    exact_main, exact_other = _split_main(exact)
+    member_main, member_other = _split_main(member)
     tiers = [
         (exact_main, "exact"),
         (member_main, "member"),
-        (exact_side, "exact"),
-        (member_side, "member"),
-        (case_i, "case_insensitive"),
+        (exact_other, "exact"),
+        (member_other, "member"),
+        (same_letters, "case_insensitive"),
         (prefix, "prefix"),
         (substring, "substring"),
     ]
     results: list[SymbolMatch] = []
-    for recs, match_type in tiers:
-        for rec in _sort_within_tier(recs):
+    for tier, match_type in tiers:
+        for record in _sort_within_tier(tier):
             if len(results) >= k:
                 return results
-            chunk = RetrievedChunk.from_record(rec, score=1.0, source="symbol")
+            chunk = RetrievedChunk.from_record(record, score=1.0, source="symbol")
             results.append(SymbolMatch(chunk=chunk, match_type=match_type))
 
     # BM25 fallback when there is still room.
     if len(results) < k:
         seen_ids = set()
-        for m in results:
-            seen_ids.add(m.chunk.id)
+        for match in results:
+            seen_ids.add(match.chunk.id)
         for hit in chunk_store.bm25(repo_id, query, (k - len(results)) * 3):  # over-fetch, then skip seen
             if len(results) >= k:
                 break

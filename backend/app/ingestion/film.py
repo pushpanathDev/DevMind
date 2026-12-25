@@ -2,14 +2,18 @@
 
 Pure functions on plain lists and numpy arrays: the same input gives the same output.
 Line numbers are 1-based, as in the chunks. Pieces are numbered by their place in the list.
+
+The keys are short because they go to the browser:
+  file:  p path, n number of lines, L [indent, length] of each line
+  piece: f file number, s first line, e last line, n name, k "f" function or "c" class,
+         v direction, g group, o place on the globe
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from ..domain import classify_chunk_type
-from ..retrieval.pinning import _NOT_SOURCE_DIRS
+from ..domain import NOT_SOURCE_DIRS, bare_name, classify_chunk_type, symbol_base
 
 MAX_INDENT = 24
 MAX_LENGTH = 76
@@ -77,7 +81,7 @@ def limit_lines(files: list[dict]) -> list[dict]:
 def is_source(path: str) -> bool:
     """Not a test, doc, example or generated file."""
     folders = path.lower().split("/")[:-1]
-    return classify_chunk_type(path, "") == "code" and not _NOT_SOURCE_DIRS & set(folders)
+    return classify_chunk_type(path, "") == "code" and not NOT_SOURCE_DIRS & set(folders)
 
 
 def film_pieces(chunks, paths: list[str]) -> tuple[list[dict], list[list[int]]]:
@@ -96,7 +100,7 @@ def film_pieces(chunks, paths: list[str]) -> tuple[list[dict], list[list[int]]]:
         file_index = index.get(c.file_path)
         if file_index is None or c.chunk_type not in _PIECE_TYPES:
             continue
-        base = c.symbol.split(":")[0]
+        base = symbol_base(c.symbol)
         if c.kind in _FUNCTION_KINDS or c.kind in _CLASS_KINDS:
             definitions.setdefault((file_index, base), []).append(number)
         elif c.kind == "block" and ":" in c.symbol and base and not base.startswith("<"):
@@ -136,7 +140,7 @@ def film_pieces(chunks, paths: list[str]) -> tuple[list[dict], list[list[int]]]:
     pieces = []
     members = []
     for file_index, start, end, base, is_class, numbers in kept:
-        pieces.append({"f": file_index, "s": start, "e": end, "n": base.rsplit(".", 1)[-1],
+        pieces.append({"f": file_index, "s": start, "e": end, "n": bare_name(base),
                        "k": "c" if is_class else "f"})
         members.append(numbers)
     return pieces, members
@@ -149,7 +153,7 @@ def _unit(a: np.ndarray) -> np.ndarray:
     return a / np.maximum(norms, 1e-12)
 
 
-def _unit3(a: np.ndarray) -> np.ndarray:
+def _unit_or_x(a: np.ndarray) -> np.ndarray:
     """Length 1 for each row; a row of zeros becomes [1, 0, 0]."""
     norms = np.linalg.norm(a, axis=1, keepdims=True)
     return np.where(norms < 1e-9, np.array([1.0, 0.0, 0.0]), a / np.maximum(norms, 1e-9))
@@ -194,14 +198,14 @@ def _directions(vectors: np.ndarray) -> np.ndarray:
     coords = centred @ top
     spread = coords.std(axis=0)
     spread[spread < 1e-9] = 1.0
-    return _unit3(coords / spread)
+    return _unit_or_x(coords / spread)
 
 
 def _smooth(v: np.ndarray, vectors: np.ndarray) -> np.ndarray:
     """12 times: add 0.6 x the mean of the 8 most similar pieces, then back to length 1."""
     near = _nearest(vectors, min(SMOOTH_NEIGHBOURS, len(vectors) - 1))
     for _ in range(SMOOTH_ROUNDS):
-        v = _unit3(v + SMOOTH_WEIGHT * v[near].mean(axis=1))
+        v = _unit_or_x(v + SMOOTH_WEIGHT * v[near].mean(axis=1))
     return v
 
 
@@ -218,7 +222,7 @@ def _groups(v: np.ndarray) -> np.ndarray:
         for group in range(GROUPS):
             mine = v[labels == group]
             if len(mine):
-                middle[group] = _unit3(mine.sum(axis=0, keepdims=True))[0]
+                middle[group] = _unit_or_x(mine.sum(axis=0, keepdims=True))[0]
     return np.argmax(v @ middle.T, axis=1)
 
 
@@ -243,7 +247,7 @@ def _spread(v: np.ndarray) -> np.ndarray:
     PAIR_ROUNDS rounds are looked up once per PAIR_ROUNDS rounds.
     """
     jitter = np.random.default_rng(0).standard_normal(v.shape)       # so equal vectors can part
-    o = _unit3(v + 0.001 * jitter)
+    o = _unit_or_x(v + 0.001 * jitter)
     for number in range(SPREAD_ROUNDS):
         places = o.astype(np.float32)
         if number % PAIR_ROUNDS == 0:
@@ -259,13 +263,13 @@ def _spread(v: np.ndarray) -> np.ndarray:
             close = np.nonzero(squares < SPREAD_RADIUS ** 2)[0]
             dist = np.maximum(np.sqrt(squares[close]), 1e-9)
             weight = (SPREAD_RADIUS - dist) / (2 * dist)
-            for column in range(3):
+            for column in range(3):     # bincount adds up the pushes of each piece
                 push[start:start + count, column] = np.bincount(
                     rows[close], weights=gaps[column][close] * weight, minlength=count)
         lengths = np.linalg.norm(push, axis=1, keepdims=True)
         if lengths.max() == 0:
             break           # nothing is close, so nothing moves
-        o = _unit3(o + push * np.minimum(1.0, SPREAD_STEP / np.maximum(lengths, 1e-12)))
+        o = _unit_or_x(o + push * np.minimum(1.0, SPREAD_STEP / np.maximum(lengths, 1e-12)))
     return o
 
 

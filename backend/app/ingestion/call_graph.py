@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import re
 
-from ..domain import Chunk
+from ..domain import Chunk, bare_name, symbol_base
 from .chunker import _DEF_TYPES, _get_parser, _node_name, _node_text
 from .walker import SourceFile, read_text
 
@@ -157,10 +157,12 @@ def _walk(
             if key not in edges:
                 # BranchSpec.from_path(...): resolve through the class first.
                 receiver = _class_receiver(node)
-                callee_file = (
-                    resolve(f"{receiver}.{callee}", source_file.rel_path) or resolve(receiver, source_file.rel_path)
-                    if receiver else None
-                ) or resolve(callee, source_file.rel_path)
+                path = source_file.rel_path
+                callee_file = None
+                if receiver:
+                    callee_file = resolve(f"{receiver}.{callee}", path) or resolve(receiver, path)
+                if callee_file is None:
+                    callee_file = resolve(callee, path)
                 edges[key] = {
                     "caller_file": source_file.rel_path,
                     "caller_sym":  scope_name,
@@ -206,55 +208,64 @@ def build_definition_index(chunks: list[Chunk]) -> dict[str, list[str]]:
             files.append(file_path)
 
     for chunk in chunks:
-        base = (chunk.symbol or "").split(":", 1)[0]
+        base = symbol_base(chunk.symbol)
         if not base or base == "<anonymous>" or chunk.kind == "section":
             continue
         if _LINE_WINDOW_RE.match(base) or base.startswith("<module>"):
             continue
-        for name in {base, base.rsplit(".", 1)[-1]}:
+        for name in {base, bare_name(base)}:
             add(name, chunk.file_path)
         # A class small enough to be one chunk has no chunks for its methods.
         # Index them as Class.method only: a bare "get" would match every
         # obj.get() call; Class.method is used for calls made on the class.
         if chunk.kind == "class" and chunk.language == "python":
-            for m in _PY_METHOD_RE.finditer(chunk.code or ""):
-                add(f"{base}.{m.group(1)}", chunk.file_path)
+            for match in _PY_METHOD_RE.finditer(chunk.code):
+                add(f"{base}.{match.group(1)}", chunk.file_path)
     return index
+
+
+def _python_hints(file_dir: str, text: str) -> list[str]:
+    modules = _PY_FROM_RE.findall(text)
+    for group in _PY_IMPORT_RE.findall(text):      # import a, b
+        for module in group.split(","):
+            modules.append(module.strip())
+    hints: list[str] = []
+    for module in modules:
+        dots = len(module) - len(module.lstrip("."))
+        folders = []
+        if dots and file_dir:      # one dot is this folder, each extra dot is one folder up
+            folders = file_dir.split("/")
+            folders = folders[:len(folders) - (dots - 1)]
+        rest = module.lstrip(".").replace(".", "/")
+        if rest:
+            folders.append(rest)
+        if folders:
+            hints.append("/".join(folders))
+    return hints
+
+
+def _js_hints(file_dir: str, text: str) -> list[str]:
+    hints: list[str] = []
+    for raw in _JS_IMPORT_RE.findall(text):
+        resolved: list[str] = []
+        for folder in f"{file_dir}/{raw}".split("/"):
+            if folder == "..":
+                if resolved:
+                    resolved.pop()
+            elif folder not in ("", "."):
+                resolved.append(folder)
+        hint = "/".join(resolved).rsplit(".", 1)[0]
+        if hint:
+            hints.append(hint)
+    return hints
 
 
 def _import_hints(rel_path: str, text: str, language: str) -> list[str]:
     """Module paths imported by a file, as path fragments without extension."""
-    file_dir = rel_path.replace("\\", "/").rsplit("/", 1)[0] if "/" in rel_path else ""
-    hints: list[str] = []
+    file_dir = rel_path.rpartition("/")[0]     # "" in the root
     if language == "python":
-        modules = list(_PY_FROM_RE.findall(text))
-        for group in _PY_IMPORT_RE.findall(text):
-            modules.extend(m.strip() for m in group.split(","))
-        for module in modules:
-            dots = len(module) - len(module.lstrip("."))
-            rest = module.lstrip(".").replace(".", "/")
-            if dots:  # relative import: one dot = this package, each extra dot = up one
-                parts = file_dir.split("/") if file_dir else []
-                base = "/".join(parts[: len(parts) - (dots - 1)]) if dots > 1 else file_dir
-                hints.append(f"{base}/{rest}".strip("/") if rest else base)
-            elif rest:
-                hints.append(rest)
-    else:
-        for raw in _JS_IMPORT_RE.findall(text):
-            parts = (file_dir.split("/") if file_dir else []) + raw.split("/")
-            resolved: list[str] = []
-            for p in parts:
-                if p == "..":
-                    if resolved:
-                        resolved.pop()
-                elif p not in ("", "."):
-                    resolved.append(p)
-            hints.append("/".join(resolved).rsplit(".", 1)[0])
-    kept = []
-    for h in hints:
-        if h:
-            kept.append(h)
-    return kept
+        return _python_hints(file_dir, text)
+    return _js_hints(file_dir, text)
 
 
 def _import_match(file_path: str, hint: str) -> int:
@@ -292,18 +303,28 @@ def make_resolver(definitions: dict[str, list[str]], imports: dict[str, list[str
             return files[0] if files else None
         if caller_file in files:
             return caller_file
-        hints = imports.get(caller_file, [])
-        if hints:
-            scored = sorted(
-                ((max(_import_match(f, h) for h in hints), f) for f in files),
-                key=lambda t: -t[0],
-            )
-            if scored[0][0] > 0:
-                return scored[0][1]
-        nearest = sorted(((_shared_dirs(f, caller_file), f) for f in files), key=lambda t: -t[0])
-        if nearest[0][0] > 0 and nearest[0][0] > nearest[1][0]:
-            return nearest[0][1]
-        return None
+
+        imported = None
+        best_match = 0
+        for file in files:
+            for hint in imports.get(caller_file, []):
+                match = _import_match(file, hint)
+                if match > best_match:
+                    imported = file
+                    best_match = match
+        if imported:
+            return imported
+
+        nearest = None
+        most_shared = 0
+        for file in files:
+            shared = _shared_dirs(file, caller_file)
+            if shared > most_shared:
+                nearest = file
+                most_shared = shared
+            elif shared == most_shared:
+                nearest = None     # a tie: no single nearest file
+        return nearest
 
     return resolve
 
@@ -387,7 +408,8 @@ def extract_edges(
         texts[source_file.rel_path] = read_text(source_file.abs_path)
     imports = {}
     for source_file in source_files:
-        imports[source_file.rel_path] = _import_hints(source_file.rel_path, texts[source_file.rel_path] or "", source_file.language)
+        path = source_file.rel_path
+        imports[path] = _import_hints(path, texts[path] or "", source_file.language)
     resolve = make_resolver(definitions, imports)
 
     for source_file in source_files:

@@ -13,7 +13,7 @@ from ..db import Repo, SessionLocal
 from ..domain import RetrievedChunk
 from ..llm import groq_client
 from ..llm.groq_client import _retry_after_seconds
-from ..llm.context import context_sources
+from ..llm.context import context_sources, has_code
 from ..retrieval import embedder, hybrid, query_rewriter
 from ..retrieval.flow import expand_flow_start
 from ..retrieval.pinning import (
@@ -100,10 +100,6 @@ def _prioritize_chunk_types(
     for chunk in stitched:
         add(chunk)
     return selected
-
-
-def _has_code_chunks(chunks: list[RetrievedChunk]) -> bool:
-    return any(chunk.chunk_type == "code" for chunk in chunks)
 
 
 class RepoNotReadyError(UserFacingError):
@@ -353,8 +349,8 @@ def _meta_event(contexts: list[RetrievedChunk], question: str, search_question: 
     if search_question != question:
         rewritten_queries.append(search_question)
 
-    has_code = _has_code_chunks(contexts)
-    signal = "code_evidence_found" if has_code else "no_code_evidence_documentation_fallback"
+    code_found = has_code(contexts)
+    signal = "code_evidence_found" if code_found else "no_code_evidence_documentation_fallback"
     confidence = compute_confidence(contexts, is_overview)
     return {
         "type":              "meta",
@@ -363,7 +359,7 @@ def _meta_event(contexts: list[RetrievedChunk], question: str, search_question: 
         "confidence":        confidence,
         "confidence_label":  confidence_label(confidence),
         "rewritten_queries": rewritten_queries,
-        "code_chunks_found": has_code,
+        "code_chunks_found": code_found,
         "retrieval_signal":  signal,
     }
 

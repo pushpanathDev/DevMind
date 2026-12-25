@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
+
+from ..llm import groq_client
 
 logger = logging.getLogger("devmind.retrieval.query_rewriter")
 
@@ -39,9 +42,7 @@ def standalone_question(question: str, history: list[dict] | None) -> str:
     for turn in history[-4:]:
         lines.append(f"{turn['role']}: {turn['content']}")
     try:
-        from ..llm.groq_client import helper_chat
-
-        text = helper_chat(
+        text = groq_client.helper_chat(
             [{"role": "user", "content": _STANDALONE_PROMPT.format(
                 history="\n".join(lines), question=question,
             )}],
@@ -81,12 +82,8 @@ _DECOMPOSE_MAX = 6
 
 def decompose(question: str) -> list[str]:
     """Short search queries, one per part of a long question; [] if the split failed."""
-    import json
-
     try:
-        from ..llm.groq_client import helper_chat
-
-        text = helper_chat(
+        text = groq_client.helper_chat(
             [{"role": "user", "content": _DECOMPOSE_PROMPT.format(
                 question=question, min_n=_DECOMPOSE_MIN, max_n=_DECOMPOSE_MAX,
             )}],

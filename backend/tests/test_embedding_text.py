@@ -24,7 +24,7 @@ def test_embedding_text_has_path_symbol_and_code():
 def test_both_ingestion_paths_embed_with_the_helper():
     src = inspect.getsource(ingestion_service)
     assert "embed_texts([c.code for c" not in src
-    assert src.count("_embedding_text(c)") >= 2
+    assert src.count("_embedding_text(chunk)") >= 2
 
 
 def test_too_many_chunks_fails_before_embedding(monkeypatch):
@@ -53,8 +53,8 @@ def test_too_many_chunks_fails_before_embedding(monkeypatch):
     monkeypatch.setattr(svc.walker, "discover_source_files", lambda path: [])
     monkeypatch.setattr(svc.chunker, "chunk_repo", lambda files, repo_id: [chunk] * 4)
     monkeypatch.setattr(svc.embedder, "embed_texts", lambda texts, on_batch=None: embedded.append(texts))
-    monkeypatch.setattr(svc.prog, "emit", lambda *a, **k: None)
-    monkeypatch.setattr(svc.prog, "cleanup", lambda repo_id: None)
+    monkeypatch.setattr(svc.progress, "emit", lambda *a, **k: None)
+    monkeypatch.setattr(svc.progress, "cleanup", lambda repo_id: None)
     monkeypatch.setattr(svc.get_settings(), "max_chunks", 3)
 
     svc.run_ingestion("r1")
