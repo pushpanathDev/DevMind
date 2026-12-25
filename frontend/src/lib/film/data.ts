@@ -13,8 +13,8 @@ export interface Line {
   length: number;
   piece: Piece | null;
   /** Its place among the lines of its file and of its piece. */
-  inFile: number;
-  inPiece: number;
+  indexInFile: number;
+  indexInPiece: number;
 }
 
 export interface CodeFile {
@@ -64,7 +64,7 @@ export interface Piece {
 }
 
 /** One folder or file on the plan. */
-export interface Plot {
+interface Plot {
   name: string;
   depth: number;
   isFile: boolean;
@@ -152,10 +152,10 @@ function planGround(files: CodeFile[], paths: string[]): Plot[] {
 export function readFilmData(data: FilmData): FilmRepo {
   const files: CodeFile[] = [];
   const paths: string[] = [];
-  for (const { p, n } of data.files ?? []) {
-    paths.push(p);
+  for (const { p: path, n: rows } of data.files ?? []) {
+    paths.push(path);
     files.push({
-      index: files.length, name: p.split("/").pop() ?? p, rows: n, filled: 0, pieces: [],
+      index: files.length, name: path.split("/").pop() ?? path, rows, filled: 0, pieces: [],
       x0: 0, x1: 0, z0: 0, z1: 0, height: 0, up: 0, dim: false,
     });
   }
@@ -164,15 +164,17 @@ export function readFilmData(data: FilmData): FilmRepo {
   /** For each file and row the piece that holds it. The last one wins: a method, not its class. */
   const owners: (Piece | undefined)[][] = [];
   for (let i = 0; i < files.length; i++) owners.push([]);
-  for (const { f, s, e, n, k, v, o, g } of data.pieces ?? []) {
+  for (const {
+    f: fileIndex, s: firstRow, e: lastRow, n: name, k: kind, v: direction, o: place, g: group,
+  } of data.pieces ?? []) {
     const piece: Piece = {
-      index: pieces.length, file: files[f], firstRow: s, name: n, isClass: k === "c", group: g ?? 0,
-      direction: v ?? null, place: o ?? null, lines: [], indent: Infinity,
+      index: pieces.length, file: files[fileIndex], firstRow, name, isClass: kind === "c", group: group ?? 0,
+      direction: direction ?? null, place: place ?? null, lines: [], indent: Infinity,
       cardX: 0, cardY: 0, leaves: 0, arrived: 0, start: [0, 0, 1], reach: 1, px: 0, py: 0, depth: 0, color: 0,
     };
     pieces.push(piece);
-    files[f].pieces.push(piece);
-    for (let row = s; row <= e; row++) owners[f][row] = piece;
+    files[fileIndex].pieces.push(piece);
+    for (let row = firstRow; row <= lastRow; row++) owners[fileIndex][row] = piece;
   }
 
   const lines: Line[] = [];
@@ -184,7 +186,7 @@ export function readFilmData(data: FilmData): FilmRepo {
       const piece = owners[file.index][row + 1] ?? null;
       const line = {
         index: lines.length, file, row, indent, length, piece,
-        inFile: file.filled++, inPiece: piece ? piece.lines.length : 0,
+        indexInFile: file.filled++, indexInPiece: piece ? piece.lines.length : 0,
       };
       lines.push(line);
       if (piece) {

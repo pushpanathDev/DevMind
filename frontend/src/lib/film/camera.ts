@@ -18,35 +18,35 @@ export class Camera {
 
   private cosYaw = 1;
   private sinYaw = 0;
-  private cosPitch = 1;
-  private sinPitch = 0;
+  private cosTilt = 1;
+  private sinTilt = 0;
 
-  /** The free part of the canvas, above the caption: x, y, width, height. */
-  box(): [number, number, number, number] {
-    if (this.width < 560) return [14, 20, this.width - 28, this.height - 120];
-    return [34, 30, this.width - 68, this.height - 122];
+  /** The free part of the canvas, above the caption. */
+  box() {
+    if (this.width < 560) return { x: 14, y: 20, width: this.width - 28, height: this.height - 120 };
+    return { x: 34, y: 30, width: this.width - 68, height: this.height - 122 };
   }
 
-  view(yaw: number, pitch: number, size: number, down = 0, left = 0) {
-    const turn = yaw + this.turnX;
-    const tilt = Math.max(-1.2, Math.min(1.571, pitch + this.turnY));
-    this.cosYaw = Math.cos(turn);
-    this.sinYaw = Math.sin(turn);
-    this.cosPitch = Math.cos(tilt);
-    this.sinPitch = Math.sin(tilt);
-    const [x, y, w, h] = this.box();
+  view(yaw: number, tilt: number, size: number, down = 0, left = 0) {
+    const turned = yaw + this.turnX;
+    const tilted = Math.max(-1.2, Math.min(1.571, tilt + this.turnY));
+    this.cosYaw = Math.cos(turned);
+    this.sinYaw = Math.sin(turned);
+    this.cosTilt = Math.cos(tilted);
+    this.sinTilt = Math.sin(tilted);
+    const { x, y, width, height } = this.box();
     this.scale = Math.max(20, size);
-    this.midX = x + w / 2 - left;
-    this.midY = y + h / 2 + down;
+    this.midX = x + width / 2 - left;
+    this.midY = y + height / 2 + down;
   }
 
   project(x: number, y: number, z: number) {
     const across = x * this.cosYaw - z * this.sinYaw;
     const away = x * this.sinYaw + z * this.cosYaw;
-    this.depth = -y * this.sinPitch + away * this.cosPitch;
+    this.depth = -y * this.sinTilt + away * this.cosTilt;
     this.size = 3.6 / (3.6 + this.depth);
     this.x = this.midX + across * this.scale * this.size;
-    this.y = this.midY - (y * this.cosPitch + away * this.sinPitch) * this.scale * this.size;
+    this.y = this.midY - (y * this.cosTilt + away * this.sinTilt) * this.scale * this.size;
   }
 
   /** Adds a closed shape to the current path. */

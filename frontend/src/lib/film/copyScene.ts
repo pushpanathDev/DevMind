@@ -12,7 +12,7 @@ export function copyScene(film: Film, repo: FilmRepo): Scene {
     goal,
     strokes: true,
     blend: 1.4,
-    delay: (line) => 0.35 + (line.file.x0 + 1.3) * 0.12 + (0.18 * line.inFile) / line.file.filled,
+    delay: (line) => 0.35 + (line.file.x0 + 1.3) * 0.12 + (0.18 * line.indexInFile) / line.file.filled,
     total: repo.files.length,
     fade: 1,
     progress: (t) => clamp(t / 1.5),

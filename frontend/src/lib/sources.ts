@@ -5,7 +5,7 @@ export interface LineRange {
   end: number;
 }
 
-export interface CodeLine {
+interface CodeLine {
   /** Null when the line has no known place in the file. */
   number: number | null;
   text: string;

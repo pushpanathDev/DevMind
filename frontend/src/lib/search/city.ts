@@ -41,14 +41,14 @@ export function planCity(files: CityFile[], up: number): Map<string, Building> {
   const city = new Map<string, Building>();
   const root: TreeNode = { children: new Map(), building: null };
 
-  for (const { p, n, L } of longest) {
-    const parts = p.split("/");
+  for (const { p: path, n: rows, L: lines } of longest) {
+    const parts = path.split("/");
     const building: Building = {
-      index: city.size, name: parts[parts.length - 1], rows: Math.max(1, n), lines: L,
-      x0: 0, x1: 0, z0: 0, z1: 0, height: 0.62 * Math.pow(n / Math.max(1, longest[0].n), 0.55),
+      index: city.size, name: parts[parts.length - 1], rows: Math.max(1, rows), lines,
+      x0: 0, x1: 0, z0: 0, z1: 0, height: 0.62 * Math.pow(rows / Math.max(1, longest[0].n), 0.55),
       up, bright: 0.5, upFrom: up, brightFrom: 0.5, gap: null,
     };
-    city.set(p, building);
+    city.set(path, building);
     let node = root;
     for (const part of parts) {
       let child = node.children.get(part);

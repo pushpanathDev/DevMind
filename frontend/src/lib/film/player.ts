@@ -44,7 +44,7 @@ export class FilmPlayer implements Film {
   readonly font: string;
   readonly still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   readonly camera = new Camera();
-  readonly globe: Globe = { yaw: 0, pitch: 0, left: 0, last: 0, dt: 0 };
+  readonly globe: Globe = { yaw: 0, tilt: 0, left: 0, last: 0, dt: 0 };
   clock = 0;
   leaving = 1;
   lit = 0;
@@ -276,7 +276,8 @@ export class FilmPlayer implements Film {
       drawGround(this, null, (this.still ? 1 : clamp(age / 1.2)) * (caption ? 2.5 : 1), 0);
       if (copying && !this.still) drawLight(this);
       this.say(caption);
-      this.report(null, 0);
+      this.writeCounter(null, 0);
+      this.tellPage(false, 0);
       return;
     }
 
@@ -288,7 +289,9 @@ export class FilmPlayer implements Film {
     this.drawLines(scene, age);
     g.globalAlpha = 1;
     scene.over(t, age);
-    this.report(scene, t);
+    const share = scene.progress(t);
+    this.writeCounter(scene, share);
+    this.tellPage(share === 1, t);
   }
 
   /** Moves every line towards its goal and draws them, one colour after another. */
@@ -298,17 +301,19 @@ export class FilmPlayer implements Film {
     const lines = this.repo?.lines ?? [];
     used.fill(0);
     for (let i = 0; i < lines.length; i++) {
-      const k = scene.blend === null ? 1 : ease(age / scene.blend - scene.delay(lines[i]));
-      now.x[i] = mix(from.x[i], goal.x[i], k);
-      now.y[i] = mix(from.y[i], goal.y[i], k);
-      now.w[i] = mix(from.w[i], goal.w[i], k);
-      now.h[i] = mix(from.h[i], goal.h[i], k);
-      now.v[i] = mix(from.v[i], goal.v[i], k);
-      const color = k > 0.5 ? goal.c[i] : from.c[i];
-      now.c[i] = color;
-      buckets[color][used[color]++] = i;
+      const way = scene.blend === null ? 1 : ease(age / scene.blend - scene.delay(lines[i]));
+      now.x[i] = mix(from.x[i], goal.x[i], way);
+      now.y[i] = mix(from.y[i], goal.y[i], way);
+      now.w[i] = mix(from.w[i], goal.w[i], way);
+      now.h[i] = mix(from.h[i], goal.h[i], way);
+      now.rise[i] = mix(from.rise[i], goal.rise[i], way);
+      const color = way > 0.5 ? goal.color[i] : from.color[i];
+      now.color[i] = color;
+      buckets[color][used[color]] = i;
+      used[color]++;
     }
 
+    // Changing the colour is slow, so all lines of one colour are drawn together.
     g.lineWidth = 1;
     for (let color = 0; color < COLORS.length; color++) {
       if (!used[color]) continue;
@@ -320,10 +325,10 @@ export class FilmPlayer implements Film {
         for (let j = 0; j < used[color]; j++) {
           const i = list[j];
           const w = now.w[i];
-          const v = now.v[i];
-          if (w * w + v * v <= 0.05) continue;
+          const rise = now.rise[i];
+          if (w * w + rise * rise <= 0.05) continue;
           g.moveTo(now.x[i], now.y[i]);
-          g.lineTo(now.x[i] + w, now.y[i] + v);
+          g.lineTo(now.x[i] + w, now.y[i] + rise);
         }
         g.stroke();
       } else {
@@ -336,13 +341,12 @@ export class FilmPlayer implements Film {
     }
   }
 
-  /** Writes the counter, and tells the page when the scene or its state has changed. */
-  private report(scene: Scene | null, t: number) {
-    const part = scene ? scene.progress(t) : 0;
-    let fill = part;
+  /** Writes the counter and tells the steps beside the film how far the scene is. share is from 0 to 1. */
+  private writeCounter(scene: Scene | null, share: number) {
+    let fill = share;
     let count = "";
     if (scene) {
-      count = Math.round(scene.total * part).toLocaleString("en");
+      count = Math.round(scene.total * share).toLocaleString("en");
       // After the wait the pieces have been counted already.
       if (this.scene === LEARN && this.waited) {
         count = scene.total.toLocaleString("en");
@@ -350,19 +354,22 @@ export class FilmPlayer implements Film {
       }
       if (this.scene === LEARN && !this.parts.directions && !this.ready) {
         // The backend counts smaller parts of the code, so its share is taken of the pieces.
-        const share = this.learned?.total ? this.learned.done / this.learned.total : 0;
-        count = `${Math.round(scene.total * share).toLocaleString("en")} of ${count}`;
-        fill = share;
+        const learned = this.learned?.total ? this.learned.done / this.learned.total : 0;
+        count = `${Math.round(scene.total * learned).toLocaleString("en")} of ${count}`;
+        fill = learned;
       }
     }
     if (this.counter.textContent !== count) this.counter.textContent = count;
     // Without motion the line of a step is empty or full.
     if (scene) this.onStep(this.scene, count, this.still ? Math.floor(fill) : fill);
+  }
 
+  /** Tells the page when the scene or its state has changed. done: the counter has reached its end. */
+  private tellPage(done: boolean, t: number) {
     const last = this.scene === CONNECT || !canPlay(this.scene + 1, this.parts);
     // The last scene stays for good, so its counter ends it.
     const timeUp = this.still || this.scene === CONNECT || t + LEAVE_SECONDS >= SCENE_SECONDS[this.scene];
-    const over = part === 1 && timeUp;
+    const over = done && timeUp;
     const replay = !this.playing;
     const { view } = this;
     if (this.scene === view.scene && over === view.over && last === view.last && replay === view.replay) return;

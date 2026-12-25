@@ -11,8 +11,18 @@ export interface Fonts {
   mono: string;
 }
 
-/** A shape with upright sides: x, top and bottom on the left, then on the right. */
-export type Quad = [number, number, number, number, number, number];
+/** A shape with upright sides: where each side is, and its top and bottom. */
+export interface Quad {
+  left: number;
+  leftTop: number;
+  leftBottom: number;
+  right: number;
+  rightTop: number;
+  rightBottom: number;
+}
+
+/** The shape of a card before its first frame. */
+export const NO_QUAD: Quad = { left: 0, leftTop: 0, leftBottom: 0, right: 0, rightTop: 0, rightBottom: 0 };
 
 /** More cards than this have no room in the stack. */
 export const MAX_CARDS = 4;
@@ -20,7 +30,7 @@ export const MAX_CARDS = 4;
 const WIDTH = 440;
 const HEIGHT = 220;
 const HEADER = 38;
-const ROW = 18.5;
+const ROW_HEIGHT = 18.5;
 /** The sheets are drawn bigger than they are shown, so that they stay sharp. */
 const SHARP = 2;
 
@@ -48,7 +58,7 @@ export interface Card {
   sheet: HTMLCanvasElement | null;
 }
 
-export const CODE_COLORS: Record<CodeKind, string> = {
+const CODE_COLORS: Record<CodeKind, string> = {
   plain: "#c4ccd8",
   keyword: "#d5b3ee",
   string: "#e6c08a",
@@ -96,6 +106,32 @@ function drawHeader(g: CanvasRenderingContext2D, piece: Piece, fonts: Fonts) {
   g.textAlign = "left";
 }
 
+/** Draws one line of a sheet: its number and its code, or a bar for it. A line that calls is lit. */
+function drawRow(g: CanvasRenderingContext2D, row: CodeRow, fonts: Fonts, top: number, calls: boolean, asBars: boolean) {
+  const y = top + ROW_HEIGHT / 2;
+  if (calls) {
+    g.fillStyle = "rgba(140,200,255,.13)";
+    g.fillRect(0, top, WIDTH, ROW_HEIGHT);
+    g.fillStyle = "#8cc8ff";
+    g.fillRect(0, top, 3, ROW_HEIGHT);
+  }
+  setCodeFont(g, fonts, 12.2);
+  if (asBars) {
+    const text = row.text.trim();
+    const letter = g.measureText("0").width;
+    g.fillStyle = "#8cc8ff";
+    g.globalAlpha = 0.85;
+    g.fillRect(52 + (row.text.length - row.text.trimStart().length) * letter, y - 2, text.length * letter, 4);
+    g.globalAlpha = 1;
+    return;
+  }
+  g.fillStyle = "#57616f";
+  g.textAlign = "right";
+  if (row.number !== null) g.fillText(String(row.number), 40, y);
+  g.textAlign = "left";
+  drawCode(g, row, 52, y, calls);
+}
+
 /** Draws the code of a piece on a sheet, or only bars for it while the card is on its way. */
 function drawSheet(piece: Piece, fonts: Fonts, asBars: boolean): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
@@ -122,31 +158,10 @@ function drawSheet(piece: Piece, fonts: Fonts, asBars: boolean): HTMLCanvasEleme
   }
   for (let i = first; i < piece.rows.length; i++) {
     const row = piece.rows[i];
-    const top = HEADER + (i - first) * ROW;
-    const y = top + ROW / 2;
-    if (y > HEIGHT) break;
+    const top = HEADER + (i - first) * ROW_HEIGHT;
+    if (top + ROW_HEIGHT / 2 > HEIGHT) break;
     const calls = piece.call !== null && row.number === piece.call;
-    if (calls) {
-      g.fillStyle = "rgba(140,200,255,.13)";
-      g.fillRect(0, top, WIDTH, ROW);
-      g.fillStyle = "#8cc8ff";
-      g.fillRect(0, top, 3, ROW);
-    }
-    setCodeFont(g, fonts, 12.2);
-    if (asBars) {
-      const text = row.text.trim();
-      const letter = g.measureText("0").width;
-      g.fillStyle = "#8cc8ff";
-      g.globalAlpha = 0.85;
-      g.fillRect(52 + (row.text.length - row.text.trimStart().length) * letter, y - 2, text.length * letter, 4);
-      g.globalAlpha = 1;
-      continue;
-    }
-    g.fillStyle = "#57616f";
-    g.textAlign = "right";
-    if (row.number !== null) g.fillText(String(row.number), 40, y);
-    g.textAlign = "left";
-    drawCode(g, row, 52, y, calls);
+    drawRow(g, row, fonts, top, calls, asBars);
   }
 
   // Long lines fade out at the right side.
@@ -165,31 +180,45 @@ function drawSheet(piece: Piece, fonts: Fonts, asBars: boolean): HTMLCanvasEleme
 
 /** Draws a picture into a shape with upright sides, in strips, so that it can turn in space. */
 export function drawInto(g: CanvasRenderingContext2D, image: HTMLCanvasElement, quad: Quad, alpha: number) {
-  const [x0, top0, bottom0, x1, top1, bottom1] = quad;
-  if (alpha <= 0 || x1 <= x0) return;
-  const flat = Math.abs(top0 - top1) < 0.6 && Math.abs(bottom0 - bottom1) < 0.6;
+  const { left, leftTop, leftBottom, right, rightTop, rightBottom } = quad;
+  if (alpha <= 0 || right <= left) return;
+  const flat = Math.abs(leftTop - rightTop) < 0.6 && Math.abs(leftBottom - rightBottom) < 0.6;
   const strips = flat ? 1 : 36;
-  const width = (x1 - x0) / strips;
+  const width = (right - left) / strips;
   g.globalAlpha = alpha;
   for (let i = 0; i < strips; i++) {
-    const k = (i + 0.5) / strips;
-    const top = mix(top0, top1, k);
+    // The middle of this strip, as a share of the width.
+    const across = (i + 0.5) / strips;
+    const top = mix(leftTop, rightTop, across);
     g.drawImage(
       image, (image.width * i) / strips, 0, image.width / strips, image.height,
-      x0 + width * i, top, width + (flat ? 0 : 0.7), mix(bottom0, bottom1, k) - top,
+      left + width * i, top, width + (flat ? 0 : 0.7), mix(leftBottom, rightBottom, across) - top,
     );
   }
   g.globalAlpha = 1;
 }
 
-export function blendQuad(a: Quad, b: Quad, k: number): Quad {
-  return [
-    mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k), mix(a[3], b[3], k), mix(a[4], b[4], k), mix(a[5], b[5], k),
-  ];
+/** A shape on the way from a to b. */
+export function blendQuad(a: Quad, b: Quad, way: number): Quad {
+  return {
+    left: mix(a.left, b.left, way),
+    leftTop: mix(a.leftTop, b.leftTop, way),
+    leftBottom: mix(a.leftBottom, b.leftBottom, way),
+    right: mix(a.right, b.right, way),
+    rightTop: mix(a.rightTop, b.rightTop, way),
+    rightBottom: mix(a.rightBottom, b.rightBottom, way),
+  };
 }
 
-export function moveQuad([x0, top0, bottom0, x1, top1, bottom1]: Quad, up: number): Quad {
-  return [x0, top0 - up, bottom0 - up, x1, top1 - up, bottom1 - up];
+function moveQuad(quad: Quad, up: number): Quad {
+  return {
+    left: quad.left,
+    leftTop: quad.leftTop - up,
+    leftBottom: quad.leftBottom - up,
+    right: quad.right,
+    rightTop: quad.rightTop - up,
+    rightBottom: quad.rightBottom - up,
+  };
 }
 
 /** Where a piece sits in the front wall of its building. Without a building: a thin line in the middle of the ground. */
@@ -197,7 +226,7 @@ export function wallQuad(camera: Camera, piece: Piece, building: Building | null
   if (!building) {
     camera.project(0, 0, 0);
     const { x, y } = camera;
-    return [x - 60, y - 2, y + 2, x + 60, y - 2, y + 2];
+    return { left: x - 60, leftTop: y - 2, leftBottom: y + 2, right: x + 60, rightTop: y - 2, rightBottom: y + 2 };
   }
   const { x0, x1, z0, rows } = building;
   const height = building.height * building.up;
@@ -205,18 +234,18 @@ export function wallQuad(camera: Camera, piece: Piece, building: Building | null
   const bottom = height * (1 - clamp(piece.end / rows));
   camera.project(x0, top, z0);
   const left = camera.x;
-  const top0 = camera.y;
+  const leftTop = camera.y;
   camera.project(x0, bottom, z0);
-  const bottom0 = camera.y;
+  const leftBottom = camera.y;
   camera.project(x1, top, z0);
   const right = camera.x;
-  const top1 = camera.y;
+  const rightTop = camera.y;
   camera.project(x1, bottom, z0);
-  return [left, top0, bottom0, right, top1, camera.y];
+  return { left, leftTop, leftBottom, right, rightTop, rightBottom: camera.y };
 }
 
 /** A place in the stack. The cards behind the first one stand higher and are smaller. */
-export function slotQuad(camera: Camera, slot: number, count: number): Quad {
+function slotQuad(camera: Camera, slot: number, count: number): Quad {
   const { width, height, small } = camera;
   const scale = Math.pow(small ? 0.9 : 0.915, slot);
   const w = Math.min(small ? width * 0.8 : width * 0.6, WIDTH) * scale;
@@ -224,15 +253,15 @@ export function slotQuad(camera: Camera, slot: number, count: number): Quad {
   const right = width - (small ? 14 : 26) - slot * (small ? 4 : 10);
   let top = height * 0.5 - h * 0.46;
   if (count > 1) top = height - (small ? 150 : 160) - slot * (small ? 40 : 53);
-  return [right - w, top, top + h, right, top, top + h];
+  return { left: right - w, leftTop: top, leftBottom: top + h, right, rightTop: top, rightBottom: top + h };
 }
 
 /** The blue light under a card. */
 export function drawGlow(g: CanvasRenderingContext2D, quad: Quad, alpha: number) {
   if (alpha <= 0) return;
-  const x = (quad[0] + quad[3]) / 2;
-  const y = quad[2];
-  const w = quad[3] - quad[0];
+  const x = (quad.left + quad.right) / 2;
+  const y = quad.leftBottom;
+  const w = quad.right - quad.left;
   const glow = g.createRadialGradient(x, y, 0, x, y, Math.max(1, w * 0.62));
   glow.addColorStop(0, "rgba(84,140,255,.34)");
   glow.addColorStop(1, "rgba(84,140,255,0)");
@@ -278,4 +307,30 @@ export function drawCard(g: CanvasRenderingContext2D, card: Card, fonts: Fonts) 
     card.sheet ??= drawSheet(card.piece, fonts, false);
     drawInto(g, card.sheet, card.quad, card.alpha * card.detail);
   }
+}
+
+/** A light that runs through the stack once: from the callers to the function, or from it to what it calls. */
+export function drawPulse(g: CanvasRenderingContext2D, camera: Camera, cards: Card[], callers: boolean, seconds: number) {
+  const way = (seconds - 1.75) / 0.7;
+  if (way <= 0 || way >= 1.35) return;
+  g.globalCompositeOperation = "lighter";
+  g.strokeStyle = "#bfe0ff";
+  g.lineWidth = 2.5;
+  g.shadowColor = "#8cc8ff";
+  g.shadowBlur = 22;
+  for (const { slot, count, leaving } of cards) {
+    if (leaving || count < 2) continue;
+    const turn = callers ? count - 1 - slot : slot;
+    const bright = clamp(1 - Math.abs(way * 3.2 - turn) / 0.9);
+    if (bright <= 0) continue;
+    const { left, leftTop, leftBottom, right } = slotQuad(camera, slot, count);
+    g.globalAlpha = bright * 0.9;
+    g.beginPath();
+    // Of a card behind another one only the top is seen.
+    const below = slot > 0 ? slotQuad(camera, slot - 1, count).leftTop : leftBottom;
+    g.roundRect(left, leftTop, right - left, below - leftTop, 12);
+    g.stroke();
+  }
+  g.shadowBlur = 0;
+  g.globalCompositeOperation = "source-over";
 }

@@ -1,6 +1,6 @@
 import type { CodeFile, FilmRepo, Piece } from "./data";
 import { FAINT, GREY, blankMarks, clamp, cycle, ease, mix, random } from "./draw";
-import { brick, codeColor, drawGround, ends, groundSize, middleX, placeStroke, pose } from "./ground";
+import { brick, codeColor, drawGround, ends, groundSize, placeStroke, pose } from "./ground";
 import { UNITS, type Film, type Scene } from "./scene";
 
 /**
@@ -10,13 +10,18 @@ import { UNITS, type Film, type Scene } from "./scene";
 export function splitScene(film: Film, repo: FilmRepo): Scene {
   const { g, camera } = film;
   const goal = blankMarks(repo.lines.length);
-  const [, , w, h] = camera.box();
+  const { width, height } = camera.box();
   const size = groundSize(camera);
-  const wide = (w / size) * 0.99;
-  const high = (h / size) * 0.99;
+  const wide = (width / size) * 0.99;
+  const high = (height / size) * 0.99;
 
   const order: Piece[] = [];
-  const fromLeft = [...repo.files].sort((a, b) => a.x0 + a.x1 - (b.x0 + b.x1) || b.z0 - a.z0);
+  // From left to right, and at the same place the far file first.
+  const fromLeft = [...repo.files].sort((a, b) => {
+    const difference = a.x0 + a.x1 - (b.x0 + b.x1);
+    if (difference !== 0) return difference;
+    return b.z0 - a.z0;
+  });
   for (const file of fromLeft) order.push(...file.pieces);
 
   const rows = Math.max(1, Math.round(Math.sqrt((order.length * high) / wide)));
@@ -65,21 +70,22 @@ export function splitScene(film: Film, repo: FilmRepo): Scene {
           ends[5] = mix(ends[5], z, gone);
           ends[1] = ends[4] = ends[1] * (1 - gone);
           placeStroke(camera, goal, line.index, GREY);
-          if (gone === 1) goal.w[line.index] = goal.v[line.index] = 0;
+          if (gone === 1) goal.w[line.index] = goal.rise[line.index] = 0;
           continue;
         }
 
-        const v = piece.arrived;
-        const lift = Math.sin(v * Math.PI);
-        const pitch = Math.min(cardHeight * 0.105, (cardHeight * 0.76) / piece.lines.length);
-        const unit = (cardWidth * 0.74) / 82;
-        const x = piece.cardX - cardWidth * 0.37 + (line.indent - piece.indent) * unit;
-        const y = piece.cardY + cardHeight * 0.37 - (line.inPiece + 0.5) * pitch;
-        ends[0] = mix(ends[0], x, v);
-        ends[3] = mix(ends[3], Math.min(piece.cardX + cardWidth * 0.4, x + Math.max(line.length, 3) * unit), v);
-        ends[1] = ends[4] = mix(ends[1], y, v) + lift * 0.12;
-        ends[2] = mix(ends[2], 0, v) - lift * 0.3;
-        ends[5] = mix(ends[5], 0, v) - lift * 0.3;
+        const way = piece.arrived;
+        const lift = Math.sin(way * Math.PI);
+        const rowHeight = Math.min(cardHeight * 0.105, (cardHeight * 0.76) / piece.lines.length);
+        const letterWidth = (cardWidth * 0.74) / 82;
+        const x = piece.cardX - cardWidth * 0.37 + (line.indent - piece.indent) * letterWidth;
+        const y = piece.cardY + cardHeight * 0.37 - (line.indexInPiece + 0.5) * rowHeight;
+        const right = Math.min(piece.cardX + cardWidth * 0.4, x + Math.max(line.length, 3) * letterWidth);
+        ends[0] = mix(ends[0], x, way);
+        ends[3] = mix(ends[3], right, way);
+        ends[1] = ends[4] = mix(ends[1], y, way) + lift * 0.12;
+        ends[2] = mix(ends[2], 0, way) - lift * 0.3;
+        ends[5] = mix(ends[5], 0, way) - lift * 0.3;
         const color = codeColor(line);
         placeStroke(camera, goal, line.index, lit && lit !== piece.file ? color + FAINT : color);
       }
@@ -90,10 +96,10 @@ export function splitScene(film: Film, repo: FilmRepo): Scene {
       for (const isLit of [false, true]) {
         g.beginPath();
         for (const piece of repo.pieces) {
-          const v = clamp((piece.arrived - 0.7) / 0.3);
-          if (v <= 0 || (lit === piece.file) !== isLit) continue;
-          const halfWidth = cardWidth * 0.46 * v;
-          const halfHeight = cardHeight * 0.46 * v;
+          const way = clamp((piece.arrived - 0.7) / 0.3);
+          if (way <= 0 || (lit === piece.file) !== isLit) continue;
+          const halfWidth = cardWidth * 0.46 * way;
+          const halfHeight = cardHeight * 0.46 * way;
           camera.project(piece.cardX - halfWidth, piece.cardY + halfHeight, 0);
           const x = camera.x;
           const y = camera.y;

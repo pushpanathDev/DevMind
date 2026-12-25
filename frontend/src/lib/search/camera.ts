@@ -5,10 +5,10 @@ const SMALL_WIDTH = 560;
 
 /** A view of the city. right and down move the picture, as a share of the canvas, to make room for the cards. */
 export interface Pose {
-  /** The point the camera looks at: x to the right, h up, d away from the viewer. */
+  /** The point the camera looks at: x to the right, y up, z away from the viewer. */
   x: number;
-  h: number;
-  d: number;
+  y: number;
+  z: number;
   zoom: number;
   yaw: number;
   tilt: number;
@@ -25,9 +25,19 @@ export interface Box {
   height: number;
 }
 
+/** How fit() shows its boxes: the angles, and their size and middle on the canvas, as shares of it. */
+interface FitView {
+  yaw: number;
+  tilt: number;
+  width: number;
+  height: number;
+  midX: number;
+  midY: number;
+}
+
 export type Point = [number, number, number];
 
-export const WIDE: Pose = { x: 0, h: 0.1, d: 0.02, zoom: 1, yaw: -0.5, tilt: 0.52, right: 0, down: 0.06 };
+export const WIDE: Pose = { x: 0, y: 0.1, z: 0.02, zoom: 1, yaw: -0.5, tilt: 0.52, right: 0, down: 0.06 };
 /** The whole city, moved aside for cards that have no building. */
 export const ASIDE: Pose = { ...WIDE, zoom: 0.85, right: -0.2, down: 0.1 };
 
@@ -62,9 +72,9 @@ export class Camera {
 
   project(x: number, y: number, z: number) {
     const { pose } = this;
-    const across = (x - pose.x) * this.cosYaw - (z - pose.d) * this.sinYaw;
-    const away = (x - pose.x) * this.sinYaw + (z - pose.d) * this.cosYaw;
-    const up = y - pose.h;
+    const across = (x - pose.x) * this.cosYaw - (z - pose.z) * this.sinYaw;
+    const away = (x - pose.x) * this.sinYaw + (z - pose.z) * this.cosYaw;
+    const up = y - pose.y;
     this.depth = -up * this.sinTilt + away * this.cosTilt;
     const size = 3.4 / Math.max(0.5, 3.4 + this.depth);
     this.x = this.width * (0.5 + pose.right) + across * this.scale * size;
@@ -80,18 +90,18 @@ export class Camera {
     }
   }
 
-  /** The pose that shows these boxes inside a part of the canvas: its size and its middle, in pixels. */
-  fit(boxes: Box[], yaw: number, tilt: number, width: number, height: number, midX: number, midY: number): Pose {
+  /** The pose that shows these boxes inside a part of the canvas. */
+  fit(boxes: Box[], { yaw, tilt, width, height, midX, midY }: FitView): Pose {
     const ground = around(boxes);
     const pose: Pose = {
-      x: (ground.x0 + ground.x1) / 2, h: 0.15, d: (ground.z0 + ground.z1) / 2, zoom: 1, yaw, tilt, right: 0, down: 0,
+      x: (ground.x0 + ground.x1) / 2, y: 0.15, z: (ground.z0 + ground.z1) / 2, zoom: 1, yaw, tilt, right: 0, down: 0,
     };
     const before = this.pose;
     let [left, right, top, bottom] = this.edges(boxes, pose);
-    pose.zoom = Math.min(2.4, width / (right - left), height / (bottom - top));
+    pose.zoom = Math.min(2.4, (this.width * width) / (right - left), (this.height * height) / (bottom - top));
     [left, right, top, bottom] = this.edges(boxes, pose);
-    pose.right = (midX - (left + right) / 2) / this.width;
-    pose.down = (midY - (top + bottom) / 2) / this.height;
+    pose.right = (this.width * midX - (left + right) / 2) / this.width;
+    pose.down = (this.height * midY - (top + bottom) / 2) / this.height;
     this.look(before);
     return pose;
   }
@@ -133,16 +143,16 @@ function around(boxes: Box[]): Box {
 }
 
 /** A pose on the way from a to b. */
-export function blend(a: Pose, b: Pose, k: number): Pose {
+export function blend(a: Pose, b: Pose, way: number): Pose {
   return {
-    x: mix(a.x, b.x, k),
-    h: mix(a.h, b.h, k),
-    d: mix(a.d, b.d, k),
+    x: mix(a.x, b.x, way),
+    y: mix(a.y, b.y, way),
+    z: mix(a.z, b.z, way),
     // Even steps for the eye: from 1 to 2 like from 2 to 4.
-    zoom: Math.exp(mix(Math.log(a.zoom), Math.log(b.zoom), k)),
-    yaw: mix(a.yaw, b.yaw, k),
-    tilt: mix(a.tilt, b.tilt, k),
-    right: mix(a.right, b.right, k),
-    down: mix(a.down, b.down, k),
+    zoom: Math.exp(mix(Math.log(a.zoom), Math.log(b.zoom), way)),
+    yaw: mix(a.yaw, b.yaw, way),
+    tilt: mix(a.tilt, b.tilt, way),
+    right: mix(a.right, b.right, way),
+    down: mix(a.down, b.down, way),
   };
 }

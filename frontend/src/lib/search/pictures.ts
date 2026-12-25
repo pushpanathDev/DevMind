@@ -80,16 +80,21 @@ function sceneFromPreview({ action, detail, preview = [] }: AgentStep): StepScen
     return { files, pieces: [{ file: preview[0].file, start, end, name, line: null, code }] };
   }
 
-  if (action !== "search") {
-    // The calls of a function are in its own file. Where a function with callers is defined is not known here.
-    const file = action === "callees_of" ? preview[0].file : "";
-    pieces.push({ file, start: 1, end: 1, name: detail, line: null, code: [] });
+  if (action === "search") {
+    for (const { file, line, text } of preview) {
+      const start = line ?? 1;
+      files.push({ file, lines: [start] });
+      pieces.push({ file, start, end: start, name: "", line: null, code: [[start, text]] });
+    }
+    return { files, pieces };
   }
+
+  // The calls of a function are in its own file. Where a function with callers is defined is not known here.
+  const ownFile = action === "callees_of" ? preview[0].file : "";
+  pieces.push({ file: ownFile, start: 1, end: 1, name: detail, line: null, code: [] });
   for (const { file, line, text } of preview) {
     const start = line ?? 1;
-    const isMatch = action === "search";
-    if (isMatch) files.push({ file, lines: [start] });
-    pieces.push({ file, start, end: start, name: isMatch ? "" : text, line: null, code: isMatch ? [[start, text]] : [] });
+    pieces.push({ file, start, end: start, name: text, line: null, code: [] });
   }
   return { files, pieces };
 }

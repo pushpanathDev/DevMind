@@ -1,12 +1,12 @@
 /** Where the gap between the conversation and the code side is. All sizes are in pixels. */
 export const DEFAULT_SHARE = 0.54;
 export const GAP_PX = 8;
-export const MIN_CHAT_PX = 420;
-export const MIN_CODE_PX = 380;
+const MIN_CHAT_PX = 420;
+const MIN_CODE_PX = 380;
 /** Dragging this far past the limit of the code side hides it. */
-export const HIDE_PAST_PX = 120;
+const HIDE_PAST_PX = 120;
 /** One press of an arrow key moves the gap by 2 % of the width. */
-export const KEY_STEP = 0.02;
+const KEY_STEP = 0.02;
 
 /** The share of the code side, and what the reader can do with it. */
 export interface CodeLayout {

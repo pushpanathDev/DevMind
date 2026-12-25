@@ -1,6 +1,6 @@
 import type { FilmRepo, Piece } from "./data";
-import { COLORS, GROUPS, blankMarks, clamp, cycle, ease, mix } from "./draw";
-import { byDepth, drawArrows, placeDots, restToCentre, turnGlobe } from "./globe";
+import { COLORS, GROUP_COLORS, blankMarks, clamp, cycle, ease, mix } from "./draw";
+import { colorByDepth, drawArrows, hideLooseLines, placeDots, turnGlobe } from "./globe";
 import { drawGlobeNames, type NameMemory } from "./labels";
 import { UNITS, type Film, type Scene } from "./scene";
 
@@ -70,7 +70,7 @@ export function connectScene(film: Film, repo: FilmRepo): Scene {
     g.strokeStyle = "#d9eeff";
     g.lineWidth = 2;
     g.beginPath();
-    g.arc(midX, midY, scale * (0.1 + 1.5 * ease(wave)), 0, 7);
+    g.arc(midX, midY, scale * (0.1 + 1.5 * ease(wave)), 0, 2 * Math.PI);
     g.stroke();
   };
 
@@ -84,7 +84,8 @@ export function connectScene(film: Film, repo: FilmRepo): Scene {
       for (const [i, j] of repo.net) {
         const from = repo.pieces[i];
         const to = repo.pieces[j];
-        if (from.depth > 0.12 !== back) continue;
+        const isBack = from.depth > 0.12;
+        if (isBack !== back) continue;
         g.moveTo(from.px, from.py);
         g.lineTo(to.px, to.py);
       }
@@ -112,14 +113,14 @@ export function connectScene(film: Film, repo: FilmRepo): Scene {
       g.globalAlpha = 0.9 * scene.fade * (grown < 1 ? 1 : Math.sin(light * Math.PI));
       g.fillStyle = "#fff";
       g.beginPath();
-      g.arc(x, y, 1.5, 0, 7);
+      g.arc(x, y, 1.5, 0, 2 * Math.PI);
       g.fill();
     }
 
     g.lineWidth = 0.9;
     g.globalAlpha = 0.3 * scene.fade;
     for (const [group, wires] of byGroup) {
-      g.strokeStyle = COLORS[GROUPS[group]];
+      g.strokeStyle = COLORS[GROUP_COLORS[group]];
       g.beginPath();
       for (const { wire, grown } of wires) {
         if (grown === 1) {
@@ -150,10 +151,10 @@ export function connectScene(film: Film, repo: FilmRepo): Scene {
       radius = mix(0.86, 1, ease(t / 1.6)) + 0.06 * Math.sin(clamp((t - 1.1) / 1.5) * Math.PI);
       for (const piece of repo.pieces) {
         project(piece, 1);
-        piece.color = GROUPS[piece.group];
-        placeDots(film, goal, piece, 0.6, byDepth(film, piece.color));
+        piece.color = GROUP_COLORS[piece.group];
+        placeDots(film, goal, piece, 0.6, colorByDepth(film, piece.color));
       }
-      restToCentre(film, repo, goal);
+      hideLooseLines(film, repo, goal);
       scene.fade = 1 - 0.6 * visible;
     },
     under(t) {
@@ -175,7 +176,7 @@ export function connectScene(film: Film, repo: FilmRepo): Scene {
       for (let i = 0; i < few.length; i++) {
         const wire = wireBetween(main, few[i]);
         g.globalAlpha = visible;
-        g.strokeStyle = COLORS[GROUPS[few[i].group]];
+        g.strokeStyle = COLORS[GROUP_COLORS[few[i].group]];
         g.lineWidth = 2.6;
         g.beginPath();
         traceWire(g, wire);
@@ -184,7 +185,7 @@ export function connectScene(film: Film, repo: FilmRepo): Scene {
         for (let j = 0; j < 3; j++) {
           const [x, y] = pointOn(wire, (film.clock * 0.55 + j / 3 + i * 0.1) % 1);
           g.beginPath();
-          g.arc(x, y, 2.6, 0, 7);
+          g.arc(x, y, 2.6, 0, 2 * Math.PI);
           g.fill();
         }
       }

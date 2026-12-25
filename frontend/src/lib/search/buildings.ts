@@ -46,8 +46,12 @@ function traceRows(
   const top = b.height * b.up;
 
   for (let row = first; row < end; row += step) {
+    // The first line with text stands for all lines of this step.
     let line = b.lines[row];
-    for (let next = row + 1; next < Math.min(end, row + step) && !line?.[1]; next++) line = b.lines[next];
+    for (let next = row + 1; next < Math.min(end, row + step); next++) {
+      if (line?.[1]) break;
+      line = b.lines[next];
+    }
     if (!line?.[1]) continue;
     const y = top * (1 - (row + 0.5) / b.rows) + lift;
     const [start, stop] = lineEnds(line);
@@ -150,18 +154,18 @@ export function drawMatches(g: CanvasRenderingContext2D, camera: Camera, { build
   g.globalCompositeOperation = "source-over";
 }
 
-/** The number of matches on each roof, most matches first. The first one also has the name of its file. */
+/** The number of matches on each roof, most matches first. Every building with the most also has its name. */
 export function drawCounts(g: CanvasRenderingContext2D, camera: Camera, font: string, hits: Hit[]) {
   /** The middle of every number that is drawn, and how far it reaches to the left and to the right. */
-  const places: [number, number, number, number][] = [];
+  const places: { x: number; y: number; left: number; right: number }[] = [];
   for (const { building: b, lines, alpha, size } of hits) {
     if (size <= 0 || alpha <= 0) continue;
     camera.project((b.x0 + b.x1) / 2, b.height * b.up, (b.z0 + b.z1) / 2);
     const x = camera.x;
     const y = Math.max(20, camera.y - 24);
     let covered = false;
-    for (const [otherX, otherY, left, right] of places) {
-      if (x > otherX - left && x < otherX + right && Math.abs(otherY - y) < 26) covered = true;
+    for (const other of places) {
+      if (x > other.x - other.left && x < other.x + other.right && Math.abs(other.y - y) < 26) covered = true;
     }
     if (covered) continue;
 
@@ -176,7 +180,7 @@ export function drawCounts(g: CanvasRenderingContext2D, camera: Camera, font: st
     g.stroke();
     g.fillStyle = most ? "#eaf5ff" : "#24334a";
     g.beginPath();
-    g.arc(x, y, radius, 0, 7);
+    g.arc(x, y, radius, 0, 2 * Math.PI);
     g.fill();
     g.fillStyle = most ? DARK : "#dcebfb";
     g.font = `700 ${(most ? 15 : 12.5) * size}px ${font}`;
@@ -184,7 +188,7 @@ export function drawCounts(g: CanvasRenderingContext2D, camera: Camera, font: st
     g.textBaseline = "middle";
     g.fillText(String(lines.length), x, y + 0.5);
     if (!most) {
-      places.push([x, y, 52, 52]);
+      places.push({ x, y, left: 52, right: 52 });
       continue;
     }
 
@@ -196,7 +200,7 @@ export function drawCounts(g: CanvasRenderingContext2D, camera: Camera, font: st
     // The name stands on the left when the right side has no room for it.
     const nameWidth = g.measureText(b.name).width;
     const onLeft = x + 24 + nameWidth > camera.width - 8;
-    places.push([x, y, onLeft ? nameWidth + 40 : 52, onLeft ? 52 : nameWidth + 40]);
+    places.push({ x, y, left: onLeft ? nameWidth + 40 : 52, right: onLeft ? 52 : nameWidth + 40 });
     g.textAlign = onLeft ? "right" : "left";
     const nameX = onLeft ? x - 24 : x + 24;
     g.strokeText(b.name, nameX, y);

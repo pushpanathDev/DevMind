@@ -1,6 +1,6 @@
 import type { FilmRepo, Vector } from "./data";
-import { BLUE, COLORS, FAINT, GOLDEN, GROUPS, blankMarks, clamp, cycle, ease, mix, random } from "./draw";
-import { byDepth, drawArrows, placeDots, restToCentre, turnGlobe } from "./globe";
+import { BLUE, COLORS, FAINT, FULL_TURN, GOLDEN, GROUP_COLORS, blankMarks, clamp, cycle, ease, mix, random } from "./draw";
+import { colorByDepth, drawArrows, hideLooseLines, placeDots, turnGlobe } from "./globe";
 import { drawGlobeNames, type NameMemory } from "./labels";
 import { UNITS, type Film, type Scene } from "./scene";
 
@@ -42,12 +42,12 @@ export function learnScene(film: Film, repo: FilmRepo): Scene {
       return clamp((t - 1.4) / 1.9);
     },
     enter() {
-      globe.yaw = globe.pitch = globe.left = 0;
+      globe.yaw = globe.tilt = globe.left = 0;
       film.lit = 0;
       film.waited = false;
     },
     move(t) {
-      const k = ease((t - SWING_START) / 2.1);
+      const way = ease((t - SWING_START) / 2.1);
       [example, visible] = cycle(t, 3.9, 3.45, repo.near.length);
       visible *= film.leaving;
       const shown = example < 0 ? null : repo.pieces[repo.near[example][0]];
@@ -61,23 +61,23 @@ export function learnScene(film: Film, repo: FilmRepo): Scene {
 
       for (const piece of repo.pieces) {
         const to: Vector = piece.direction ?? piece.start;
-        const x = mix(piece.start[0], to[0], k);
-        const y = mix(piece.start[1], to[1], k);
-        const z = mix(piece.start[2], to[2], k);
+        const x = mix(piece.start[0], to[0], way);
+        const y = mix(piece.start[1], to[1], way);
+        const z = mix(piece.start[2], to[2], way);
         const r = piece.reach / (Math.hypot(x, y, z) || 1);
         camera.project(x * r, y * r, z * r);
 
-        const inGroupColor = repo.hasDirections && (!film.waited || k > random(piece.index + 9) * 0.9);
-        piece.color = inGroupColor ? GROUPS[piece.group] : BLUE;
+        const inGroupColor = repo.hasDirections && (!film.waited || way > random(piece.index + 9) * 0.9);
+        piece.color = inGroupColor ? GROUP_COLORS[piece.group] : BLUE;
         // Multiples of the golden angle spread the lit pieces evenly.
-        const isLit = ((piece.index * GOLDEN) / 6.2832) % 1 < film.lit;
-        const color = inGroupColor ? byDepth(film, piece.color) : BLUE + (isLit ? 0 : FAINT);
+        const isLit = ((piece.index * GOLDEN) / FULL_TURN) % 1 < film.lit;
+        const color = inGroupColor ? colorByDepth(film, piece.color) : BLUE + (isLit ? 0 : FAINT);
         placeDots(film, goal, piece, 0.62, color);
       }
-      restToCentre(film, repo, goal);
+      hideLooseLines(film, repo, goal);
       scene.fade = 1 - 0.66 * visible;
     },
-    under(t, age) {
+    under(_t, age) {
       const reach = ease(age - 0.8);
       if (reach) drawArrows(film, repo, 0.2 * reach * scene.fade, reach);
     },
@@ -100,7 +100,7 @@ export function learnScene(film: Film, repo: FilmRepo): Scene {
       for (let i = 0; i < others.length; i++) {
         const other = others[i];
         g.globalAlpha = visible * 0.8;
-        g.strokeStyle = COLORS[GROUPS[other.group]];
+        g.strokeStyle = COLORS[GROUP_COLORS[other.group]];
         g.lineWidth = 1.2 + 3.4 * clamp((alike[i][1] - least) / (most - least + 0.02));
         g.beginPath();
         g.moveTo(camera.midX, camera.midY);

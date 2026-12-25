@@ -3,7 +3,7 @@ import { BUSY_MS, SCENE_MS, type PictureKind } from "../searchScenes";
 import type { AgentStep, CityFile, ContextChunk } from "../types";
 import { drawBuilding, drawCounts, drawMatches, type Hit } from "./buildings";
 import { ASIDE, Camera, WIDE, blend, type Pose } from "./camera";
-import { MAX_CARDS, drawCard, moveCard, slotQuad, type Card, type Fonts, type Quad } from "./cards";
+import { MAX_CARDS, NO_QUAD, drawCard, drawPulse, moveCard, type Card, type Fonts, type Quad } from "./cards";
 import { planCity, type Building } from "./city";
 import { EDGE, drawGround, drawLight, drawStreet } from "./ground";
 import { readPicture, type Picture, type Piece } from "./pictures";
@@ -46,10 +46,10 @@ interface Street {
   start: number;
 }
 
-/** Slow end, and a little too big just before it. */
+/** From 0 to 1. The curve goes about 6 % too far and comes back. */
 function swell(t: number): number {
-  const k = clamp(t) - 1;
-  return 1 + 2.25 * k * k * k + 1.25 * k * k;
+  const rest = clamp(t) - 1;
+  return 1 + 2.25 * rest * rest * rest + 1.25 * rest * rest;
 }
 
 /** Plays the search on a canvas. Each picture goes on from what is on the screen. It draws only while the tab is visible. */
@@ -165,8 +165,14 @@ export class SearchPlayer {
     this.canvas.height = clientHeight * sharp;
     this.g.setTransform(sharp, 0, 0, sharp, 0, 0);
 
-    const scale = ([x0, top0, bottom0, x1, top1, bottom1]: Quad): Quad =>
-      [x0 * wide, top0 * high, bottom0 * high, x1 * wide, top1 * high, bottom1 * high];
+    const scale = (quad: Quad): Quad => ({
+      left: quad.left * wide,
+      leftTop: quad.leftTop * high,
+      leftBottom: quad.leftBottom * high,
+      right: quad.right * wide,
+      rightTop: quad.rightTop * high,
+      rightBottom: quad.rightBottom * high,
+    });
     for (const card of this.cards) card.from = card.from && scale(card.from);
     for (const reading of [this.reading, this.oldReading]) {
       if (reading?.from) reading.from = scale(reading.from);
@@ -187,6 +193,11 @@ export class SearchPlayer {
   /** Seconds since the picture started. */
   private get age() {
     return this.still ? END : this.time - this.start;
+  }
+
+  /** For these pictures the light passes over the city, and what it finds is shown when it gets there. */
+  private get scans() {
+    return this.picture.kind === "search" || this.picture.kind === "used";
   }
 
   // ---- the start of a picture
@@ -210,8 +221,7 @@ export class SearchPlayer {
     this.streets = [];
     this.reading = null;
     this.needed = new Set();
-    const scans = picture.kind === "search" || picture.kind === "used";
-    if (scans) this.lightForResult();
+    if (this.scans) this.lightForResult();
     else if (this.light.goneAt === null) this.light.goneAt = this.time;
 
     for (const { file, lines } of picture.matches) {
@@ -225,9 +235,11 @@ export class SearchPlayer {
     else this.placeCards(this.cardPieces(picture));
     if (picture.kind === "links") this.planStreets(picture.pieces);
     // Every file of a quick answer stays, also when its piece has no card.
-    for (const { file } of picture.kind === "used" ? picture.pieces : []) {
-      const building = this.city.get(file);
-      if (building) this.needed.add(building);
+    if (picture.kind === "used") {
+      for (const { file } of picture.pieces) {
+        const building = this.city.get(file);
+        if (building) this.needed.add(building);
+      }
     }
 
     for (const building of this.city.values()) {
@@ -293,22 +305,24 @@ export class SearchPlayer {
         before.splice(before.indexOf(card), 1);
         // A caller shows other lines than the function itself.
         const sheet = card.piece.call === piece.call ? card.sheet : null;
-        this.cards.push({ ...this.leave(card), piece, building, slot, count: pieces.length, leaving: false, start: 0, seconds: 0.6, sheet });
+        this.cards.push({
+          ...this.startFromHere(card), piece, building, slot, count: pieces.length, start: 0, seconds: 0.6, sheet,
+        });
       } else {
         this.cards.push({
           piece, building, slot, count: pieces.length, leaving: false, from: null, alphaFrom: 0, detailFrom: 0, start, seconds,
-          quad: [0, 0, 0, 0, 0, 0], alpha: 0, detail: 0, bars: null, sheet: null,
+          quad: NO_QUAD, alpha: 0, detail: 0, bars: null, sheet: null,
         });
       }
     }
     for (const card of before) {
-      if (card.alpha > 0.02) this.cards.push(this.leave(card));
+      if (card.alpha > 0.02) this.cards.push({ ...this.startFromHere(card), leaving: true });
     }
   }
 
-  /** The card as it is now, on its way out. */
-  private leave(card: Card): Card {
-    return { ...card, leaving: true, from: card.quad, alphaFrom: card.alpha, detailFrom: card.detail };
+  /** The card, with what it looks like now as the start of its next move. */
+  private startFromHere(card: Card): Card {
+    return { ...card, from: card.quad, alphaFrom: card.alpha, detailFrom: card.detail };
   }
 
   /** The front card grows when it is from the same file. The others leave. */
@@ -344,7 +358,6 @@ export class SearchPlayer {
   /** The view this picture ends with. */
   private aim(): Pose {
     const { camera } = this;
-    const { width, height, small } = camera;
     const { kind } = this.picture;
     if (kind === "wait") return WIDE;
     if (kind === "read") return this.poseFrom;
@@ -353,25 +366,24 @@ export class SearchPlayer {
     if (buildings.length === 0) return hasCards ? ASIDE : WIDE;
 
     if (kind === "open") {
-      const [{ x0, x1, z0, z1, height: h }] = buildings;
-      return { x: (x0 + x1) / 2, h: h * 0.42, d: (z0 + z1) / 2, zoom: 2.15, yaw: -0.42, tilt: 0.3, right: -0.27, down: 0.13 };
+      const [{ x0, x1, z0, z1, height }] = buildings;
+      return { x: (x0 + x1) / 2, y: height * 0.42, z: (z0 + z1) / 2, zoom: 2.15, yaw: -0.42, tilt: 0.3, right: -0.27, down: 0.13 };
     }
     if (kind === "links") {
-      if (small) return camera.fit(buildings, -0.42, 0.46, width * 0.86, height * 0.2, width * 0.5, height * 0.27);
-      return camera.fit(buildings, -0.42, 0.46, width * 0.33, height * 0.42, width * 0.2, height * 0.6);
+      if (camera.small) return camera.fit(buildings, { yaw: -0.42, tilt: 0.46, width: 0.86, height: 0.2, midX: 0.5, midY: 0.27 });
+      return camera.fit(buildings, { yaw: -0.42, tilt: 0.46, width: 0.33, height: 0.42, midX: 0.2, midY: 0.6 });
     }
-    if (!hasCards) return camera.fit(buildings, -0.5, 0.5, width * 0.72, height * 0.62, width * 0.5, height * 0.6);
-    if (small) return camera.fit(buildings, -0.5, 0.5, width * 0.8, height * 0.3, width * 0.5, height * 0.3);
-    return camera.fit(buildings, -0.5, 0.5, width * 0.36, height * 0.5, width * 0.2, height * 0.56);
+    if (!hasCards) return camera.fit(buildings, { yaw: -0.5, tilt: 0.5, width: 0.72, height: 0.62, midX: 0.5, midY: 0.6 });
+    if (camera.small) return camera.fit(buildings, { yaw: -0.5, tilt: 0.5, width: 0.8, height: 0.3, midX: 0.5, midY: 0.3 });
+    return camera.fit(buildings, { yaw: -0.5, tilt: 0.5, width: 0.36, height: 0.5, midX: 0.2, midY: 0.56 });
   }
 
   // ---- every frame
 
   /** The view at this moment. */
   private pose(): Pose {
-    const { kind } = this.picture;
     const { age, poseFrom, poseGoal } = this;
-    if (kind === "search" || kind === "used") {
+    if (this.scans) {
       // First the whole city for the light, then closer to what was found.
       return blend(blend(poseFrom, WIDE, ease(age / 0.6)), poseGoal, ease((age - 0.85) / 1.05));
     }
@@ -402,16 +414,18 @@ export class SearchPlayer {
     }
   }
 
+  /** Buildings rise or sink, get brighter or darker, and open or close. */
   private moveBuildings() {
-    const { age } = this;
+    const { age, scans } = this;
     const { kind } = this.picture;
-    const scans = kind === "search" || kind === "used";
     const lightX = this.lightX();
     for (const building of this.city.values()) {
       const { index, x0, x1, gap } = building;
       const stays = kind === "wait" || this.needed.has(building);
-      let way = stays ? ease((age - 0.1) / 0.6) : ease((age - 0.05 - random(index) * 0.2) / 0.6);
+      let way: number;
       if (scans) way = ease((age - this.passes(x1) - random(index) * 0.12) / 0.55);
+      else if (stays) way = ease((age - 0.1) / 0.6);
+      else way = ease((age - 0.05 - random(index) * 0.2) / 0.6);
       building.up = mix(building.upFrom, stays ? 1 : 0, way);
       building.bright = mix(building.brightFrom, stays ? 0.9 : 0.2, way);
       if (kind === "wait") {
@@ -426,18 +440,25 @@ export class SearchPlayer {
       else gap.open = mix(gap.from, 0, ease(age / 0.5));
       if (gap.goal === 0 && gap.open <= 0.01) building.gap = null;
     }
+  }
 
+  /** The matches light up when the light gets to them. The ones of the picture before fade. */
+  private moveHits() {
+    const { age } = this;
     for (const hit of this.hits) {
       const since = age - this.passes(hit.building.x1);
       hit.alpha = clamp((since - 0.02) / 0.15);
       hit.size = clamp(since / 0.3) > 0 ? swell(since / 0.3) : 0;
     }
     for (const hit of this.oldHits) hit.alpha = hit.alphaFrom * (1 - clamp(age / 0.4));
-    if (age > 0.4) {
-      this.oldHits = [];
-      this.oldStreets = [];
-      this.oldReading = null;
-    }
+  }
+
+  /** Throws away what the picture before has left, when it has faded. */
+  private clearOld() {
+    if (this.age <= 0.4) return;
+    this.oldHits = [];
+    this.oldStreets = [];
+    this.oldReading = null;
   }
 
   private draw() {
@@ -446,12 +467,15 @@ export class SearchPlayer {
     const { kind } = this.picture;
     this.moveLight();
     this.moveBuildings();
+    this.moveHits();
+    this.clearOld();
     const pose = this.pose();
     camera.look(this.still ? pose : { ...pose, yaw: pose.yaw + Math.sin(this.clock * 0.38) * 0.045 });
 
     g.globalAlpha = 1;
     g.clearRect(0, 0, width, height);
-    const covered = kind === "read" ? (this.reading?.grown ? 1 : ease(age / 0.7)) : 0;
+    let covered = 0;
+    if (kind === "read") covered = this.reading?.grown ? 1 : ease(age / 0.7);
     if (covered < 1) this.drawCity();
     if (covered > 0) {
       g.globalAlpha = covered;
@@ -462,9 +486,12 @@ export class SearchPlayer {
     for (const card of this.cards) moveCard(camera, card, age);
     this.cards = this.cards.filter((card) => !card.leaving || card.alpha > 0);
     // The front card is drawn last. Cards that leave are above the others.
-    const order = [...this.cards].sort((a, b) => Number(a.leaving) - Number(b.leaving) || b.slot - a.slot);
+    const order = [...this.cards].sort((a, b) => {
+      if (a.leaving !== b.leaving) return a.leaving ? 1 : -1;
+      return b.slot - a.slot;
+    });
     for (const card of order) drawCard(g, card, this.fonts);
-    if (kind === "links") this.drawPulse();
+    if (kind === "links") drawPulse(g, camera, this.cards, this.picture.callers, age);
 
     if (this.reading) {
       const seconds = this.still ? END : this.time - this.readingStart;
@@ -503,32 +530,5 @@ export class SearchPlayer {
     drawCounts(g, camera, this.fonts.sans, this.hits);
     for (const { from, to } of this.oldStreets) drawStreet(g, camera, from, to, 1, 1 - clamp(age / 0.3));
     for (const { from, to, start } of this.streets) drawStreet(g, camera, from, to, ease((age - start) / 0.6), 1);
-  }
-
-  /** A light that runs through the stack once: from the callers to the function, or from it to what it calls. */
-  private drawPulse() {
-    const { g, camera, cards } = this;
-    const way = (this.age - 1.75) / 0.7;
-    if (way <= 0 || way >= 1.35) return;
-    g.globalCompositeOperation = "lighter";
-    g.strokeStyle = "#bfe0ff";
-    g.lineWidth = 2.5;
-    g.shadowColor = "#8cc8ff";
-    g.shadowBlur = 22;
-    for (const { slot, count, leaving } of cards) {
-      if (leaving || count < 2) continue;
-      const turn = this.picture.callers ? count - 1 - slot : slot;
-      const bright = clamp(1 - Math.abs(way * 3.2 - turn) / 0.9);
-      if (bright <= 0) continue;
-      const [x, top, bottom, right] = slotQuad(camera, slot, count);
-      g.globalAlpha = bright * 0.9;
-      g.beginPath();
-      // Of a card behind another one only the top is seen.
-      const below = slot > 0 ? slotQuad(camera, slot - 1, count)[1] : bottom;
-      g.roundRect(x, top, right - x, below - top, 12);
-      g.stroke();
-    }
-    g.shadowBlur = 0;
-    g.globalCompositeOperation = "source-over";
   }
 }

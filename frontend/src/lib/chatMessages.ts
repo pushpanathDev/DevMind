@@ -102,7 +102,7 @@ export function toTurns(messages: ChatMessage[]): Turn[] {
   return turns;
 }
 
-export interface RetryPlan {
+interface RetryPlan {
   /** The messages with a new empty answer directly under the question. */
   messages: ChatMessage[];
   question: string;
